@@ -59,3 +59,41 @@ Watch out for:
 
 Probably worth an `undoneBy` / audit note so it is visible in the pick feed that
 a pick was reversed, rather than players silently reappearing.
+
+## 3. "Leave / change name" does not actually leave
+
+`leave()` in `src/app/page.tsx` only clears `localStorage` and the local
+identity state:
+
+```js
+function leave() {
+  localStorage.removeItem(IDENTITY_KEY);
+  setIdentity(null);
+}
+```
+
+There is **no removal endpoint at all** — nothing in `src/app/api/` ever takes a
+drafter out of `room.drafters`. So the button does not do what it says.
+
+**Why that is worse than it sounds.** The drafter stays in the room holding both
+their **name** and their **slot**. The person who clicked Leave is then stranded:
+rejoining with the same name fails ("That name is taken") and so does the same
+slot ("Draft position N is taken"). They have to invent a new name and take a
+different slot, while their abandoned entry still occupies a seat and still gets
+picks made for it by autopick.
+
+It also inflates the draft: `totalPicks = drafters * 7`, so a ghost drafter adds
+seven picks nobody is making.
+
+**Sketch of a fix:** `POST /api/leave` with the drafter's token, which:
+
+- removes them from `room.drafters` **only while `status === 'lobby'`** —
+  removing mid-draft would renumber slots and corrupt the snake order and any
+  picks already made,
+- reassigns `commissionerId` if the leaver held it (hand to the next drafter, or
+  null it so the room is claimable again — ties into item 1),
+- refuses once the draft is active, where the honest answer is a commissioner
+  action instead (kick + redistribute, or just reset).
+
+For mid-draft departures, the safer design is to leave the seat in place and let
+autopick finish their roster, which is what already happens today by accident.
