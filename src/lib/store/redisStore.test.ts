@@ -93,7 +93,7 @@ class FakeRedis implements RedisLike {
 
 function mkPlayer(id: number, pos: Player['pos'], rank: number): Player {
   return { id, name: `${pos}${id}`, pos, proTeam: 'XX', bye: 9, espnRank: rank,
-    adp: rank, auctionValue: 1, proj2026: 100, actual2025: 100,
+    adp: rank, auctionValue: 1, proj: 100, prevActual: 100,
     injuryStatus: 'ACTIVE', percentOwned: 50 };
 }
 const players: Player[] = [

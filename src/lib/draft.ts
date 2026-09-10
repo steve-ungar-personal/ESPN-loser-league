@@ -1,8 +1,10 @@
-import type {
-  Player, Pick, Room, PublicRoom, Drafter, ArchivedDraft,
+import {
+  readPlayer,
+  type Player, type Pick, type Room, type PublicRoom, type Drafter, type ArchivedDraft,
 } from './types';
 import { countRoster, hasRoomFor, ROSTER_SIZE, COMMISSIONER_IDLE_MS } from './roster';
 import { slotOnClock, totalPicks, roundOf, pickInRound } from './snake';
+import { seasonOf } from './season';
 
 export class DraftError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -94,6 +96,7 @@ export function toPublicRoom(room: Room): PublicRoom {
     totalPicks: totalPicks(n),
     serverNow: Date.now(),
     test: room.test,
+    season: seasonOf(room),
   };
 }
 
@@ -188,6 +191,19 @@ export function bestAvailableFor(
 }
 
 /**
+ * True when a clock has genuinely lapsed. Split out so a poll can tell whether
+ * it needs the player pool at all before fetching one.
+ */
+export function autopickDue(room: Room, now = Date.now()): boolean {
+  if (room.status !== 'active') return false;
+  // A paused draft must never auto-draft for the person on the clock.
+  if (room.paused) return false;
+  // Nor may the opening grace period be auto-drafted through.
+  if (room.startsAt !== null && now < room.startsAt) return false;
+  return room.deadline !== null && now >= room.deadline;
+}
+
+/**
  * Makes the pick for whoever ran out of clock. Safe to call from any client
  * polling the state - it no-ops unless the deadline has genuinely passed.
  */
@@ -196,12 +212,7 @@ export function runAutopickIfExpired(
   players: Player[],
   byId: Map<number, Player>
 ): Pick | null {
-  if (room.status !== 'active') return null;
-  // A paused draft must never auto-draft for the person on the clock.
-  if (room.paused) return null;
-  // Nor may the opening grace period be auto-drafted through.
-  if (room.startsAt !== null && Date.now() < room.startsAt) return null;
-  if (room.deadline === null || Date.now() < room.deadline) return null;
+  if (!autopickDue(room)) return null;
 
   const drafter = onClockDrafter(room);
   if (!drafter) return null;
@@ -265,7 +276,7 @@ export function buildArchive(
     // rooms drafted before the snapshot existed. Relying on the live pool is
     // what makes an archive read back as a column of blanks.
     const player = room.playerSnapshot?.[String(p.playerId)] ?? byId.get(p.playerId);
-    if (player) drafted.push(player);
+    if (player) drafted.push(readPlayer(player));
   }
 
   return {
@@ -273,6 +284,7 @@ export function buildArchive(
     label,
     at: Date.now(),
     test: room.test === true,
+    season: seasonOf(room),
     status: room.status,
     pickSeconds: room.pickSeconds,
     startedAt: room.startedAt,

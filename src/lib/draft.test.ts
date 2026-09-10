@@ -2,13 +2,16 @@
  * Rule tests for the draft engine. Pure logic, no server or network.
  * Run with: npm test
  */
-import { emptyRoom, type Player, type Room, type Drafter } from './types';
+import {
+  emptyRoom, readPlayer, archiveSeason, type Player, type Room, type Drafter,
+} from './types';
 import { slotOnClock, totalPicks } from './snake';
 import { countRoster, hasRoomFor, ROSTER_SIZE, START_DELAY_SECONDS } from './roster';
 import {
   applyPick, runAutopickIfExpired, onClockDrafter, applyUndo, buildArchive,
-  canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, DraftError,
+  canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, autopickDue, DraftError,
 } from './draft';
+import { seasonOf, parseSeason, MIN_SEASON } from './season';
 import { COMMISSIONER_IDLE_MS } from './roster';
 
 let passed = 0;
@@ -53,7 +56,7 @@ function mkPlayer(id: number, pos: Player['pos'], rank: number): Player {
   return {
     id, name: `${pos}${id}`, pos, proTeam: 'XX', bye: 9,
     espnRank: rank, adp: rank, auctionValue: 1,
-    proj2026: 100, actual2025: 100, injuryStatus: 'ACTIVE', percentOwned: 50,
+    proj: 100, prevActual: 100, injuryStatus: 'ACTIVE', percentOwned: 50,
   };
 }
 
@@ -488,6 +491,75 @@ console.log('\nthe snapshot never reaches a browser');
   // second copy on a 2s poll would cost bandwidth for nothing.
   ok('but toPublicRoom strips it',
     !('playerSnapshot' in (toPublicRoom(room) as unknown as Record<string, unknown>)));
+}
+
+console.log('\nautopick only needs the pool once a clock lapses');
+{
+  const room = mkRoom(2);
+  ok('not while the clock runs', !autopickDue(room));
+  room.deadline = Date.now() - 1;
+  ok('due once it lapses', autopickDue(room));
+  room.paused = true;
+  ok('never while paused', !autopickDue(room));
+  room.paused = false;
+  room.startsAt = Date.now() + 10_000;
+  ok('never inside the opening grace', !autopickDue(room));
+}
+
+// ---------- draft year ----------
+
+console.log('\ndraft year');
+{
+  const in2026 = new Date(2026, 8, 10);
+  const in2027 = new Date(2027, 8, 10);
+
+  const lobby = emptyRoom();
+  eq('an untouched lobby drafts this calendar year', seasonOf(lobby, in2026), 2026);
+  eq('and next year, next year - no config change', seasonOf(lobby, in2027), 2027);
+
+  lobby.season = 2025;
+  lobby.seasonChosenIn = 2026;
+  eq('a lobby choice holds for the year it was made in', seasonOf(lobby, in2026), 2025);
+  eq('and expires once that year is over', seasonOf(lobby, in2027), 2027);
+
+  const running = mkRoom(2);
+  running.season = 2026;
+  running.seasonChosenIn = 2026;
+  eq('a started draft keeps its season into the new year', seasonOf(running, in2027), 2026);
+  running.status = 'complete';
+  eq('and so do its finished results', seasonOf(running, in2027), 2026);
+
+  eq('browsers always get a resolved season',
+    typeof toPublicRoom(emptyRoom()).season, 'number');
+
+  eq('a year in range parses', parseSeason('2027', in2026), 2027);
+  eq('two years ahead does not', parseSeason(2028, in2026), null);
+  eq('nor anything before ESPN v3', parseSeason(MIN_SEASON - 1, in2026), null);
+  eq('nor a fraction', parseSeason(2026.5, in2026), null);
+  eq('nor an empty box', parseSeason('', in2026), null);
+}
+
+console.log('\nsaved drafts from before the stat fields lost their years');
+{
+  const room = mkRoom(2);
+  room.season = 2026;
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+
+  // Exactly what an archive or snapshot written before the rename holds.
+  const id = String(room.picks[0].playerId);
+  const { proj, prevActual, ...rest } = room.playerSnapshot![id];
+  room.playerSnapshot![id] = { ...rest, proj2026: 212.4, actual2025: 180 } as unknown as Player;
+
+  const draft = buildArchive(room, new Map(), 'old', 'leg001');
+  eq('the old projection name is read', draft.players[0].proj, 212.4);
+  eq('the old actual name is read', draft.players[0].prevActual, 180);
+  ok('and the old names are not carried forward',
+    !('proj2026' in draft.players[0]) && !('actual2025' in draft.players[0]));
+  eq('a current row passes through untouched', readPlayer(mkPlayer(1, 'QB', 1)).proj, 100);
+
+  eq('an archive records its season', draft.season, 2026);
+  eq('one saved before seasons existed dates from its start',
+    archiveSeason({ startedAt: new Date(2026, 8, 2).getTime(), at: Date.now() }), 2026);
 }
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

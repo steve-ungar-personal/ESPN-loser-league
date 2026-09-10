@@ -73,6 +73,7 @@ export default function DraftsPage() {
                     {d.test && <span className="testtag">TEST</span>}
                   </div>
                   <div className="note">
+                    {d.season ? `${d.season} season · ` : ''}
                     {new Date(d.at).toLocaleString()} · {d.drafters} teams ·{' '}
                     {d.picks} picks
                   </div>

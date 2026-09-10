@@ -5,20 +5,25 @@ import { hasRoomFor, type SlotCounts } from '@/lib/roster';
 
 type SortKey =
   | 'espnRank' | 'name' | 'pos' | 'proTeam' | 'bye'
-  | 'adp' | 'auctionValue' | 'proj2026' | 'actual2025' | 'percentOwned';
+  | 'adp' | 'auctionValue' | 'proj' | 'prevActual' | 'percentOwned';
 
-const COLS: { key: SortKey; label: string; left?: boolean; title?: string }[] = [
-  { key: 'espnRank', label: 'Rk', title: 'ESPN PPR draft rank' },
-  { key: 'pos', label: 'Pos', left: true },
-  { key: 'name', label: 'Player', left: true },
-  { key: 'proTeam', label: 'Tm', left: true },
-  { key: 'bye', label: 'Bye', title: 'Bye week' },
-  { key: 'adp', label: 'ADP', title: 'Average draft position across ESPN' },
-  { key: 'auctionValue', label: '$', title: 'Average auction value' },
-  { key: 'proj2026', label: 'Proj', title: 'Projected 2026 fantasy points' },
-  { key: 'actual2025', label: '2025', title: 'Actual 2025 fantasy points' },
-  { key: 'percentOwned', label: 'Own%', title: 'Percent rostered across ESPN' },
-];
+type Col = { key: SortKey; label: string; left?: boolean; title?: string };
+
+/** The stat columns are named for the draft's season, not a fixed year. */
+function columns(season: number): Col[] {
+  return [
+    { key: 'espnRank', label: 'Rk', title: 'ESPN PPR draft rank' },
+    { key: 'pos', label: 'Pos', left: true },
+    { key: 'name', label: 'Player', left: true },
+    { key: 'proTeam', label: 'Tm', left: true },
+    { key: 'bye', label: 'Bye', title: 'Bye week' },
+    { key: 'adp', label: 'ADP', title: 'Average draft position across ESPN' },
+    { key: 'auctionValue', label: '$', title: 'Average auction value' },
+    { key: 'proj', label: 'Proj', title: `Projected ${season} fantasy points` },
+    { key: 'prevActual', label: String(season - 1), title: `Actual ${season - 1} fantasy points` },
+    { key: 'percentOwned', label: 'Own%', title: 'Percent rostered across ESPN' },
+  ];
+}
 
 const FILTERS: (Pos | 'ALL' | 'FLEX')[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'FLEX'];
 
@@ -35,8 +40,9 @@ function slotNameFor(pos: Pos): string {
 }
 
 export default function PlayerTable({
-  players, counts, isMyTurn, onDraft, busyId,
+  season, players, counts, isMyTurn, onDraft, busyId,
 }: {
+  season: number;
   players: Player[];
   counts: SlotCounts;
   isMyTurn: boolean;
@@ -48,6 +54,7 @@ export default function PlayerTable({
   const [sort, setSort] = useState<SortKey>('espnRank');
   const [asc, setAsc] = useState(true);
   const [hideFilled, setHideFilled] = useState(false);
+  const COLS = useMemo(() => columns(season), [season]);
 
   const rows = useMemo(() => {
     let out = players;
@@ -202,15 +209,15 @@ export default function PlayerTable({
                     {/* Phones hide the numeric columns; surface the key ones here. */}
                     <span className="mstats">
                       #{p.espnRank ?? '—'} · {p.proTeam} · bye {p.bye ?? '—'}
-                      {' · '}ADP {fmt(p.adp)} · proj {fmt(p.proj2026)}
+                      {' · '}ADP {fmt(p.adp)} · proj {fmt(p.proj)}
                     </span>
                   </td>
                   <td className="l">{p.proTeam}</td>
                   <td>{p.bye ?? '—'}</td>
                   <td>{fmt(p.adp)}</td>
                   <td>{p.auctionValue === null ? '—' : `$${fmt(p.auctionValue, 0)}`}</td>
-                  <td>{fmt(p.proj2026)}</td>
-                  <td>{fmt(p.actual2025)}</td>
+                  <td>{fmt(p.proj)}</td>
+                  <td>{fmt(p.prevActual)}</td>
                   <td>{fmt(p.percentOwned, 0)}</td>
                 </tr>
               );

@@ -57,8 +57,8 @@ cookies or tokens are involved.
 | Undrafted pool | `kona_player_info` filtered to `FREEAGENT` + `WAIVERS` |
 | ESPN rank (default sort) | `draftRanksByRankType.PPR.rank` |
 | ADP, auction value, % rostered | `ownership` |
-| 2026 projected points | `stats` where seasonId 2026, statSourceId 1, split 0 |
-| 2025 actual points | `stats` where seasonId 2025, statSourceId 0, split 0 |
+| Projected points (draft year) | `stats` where seasonId = draft year, statSourceId 1, split 0 |
+| Actual points (year before) | `stats` where seasonId = draft year - 1, statSourceId 0, split 0 |
 | NFL team + bye week | `proTeamSchedules_wl` |
 
 D/ST is dropped — there's no roster slot for it. The pool is cached 15 minutes;
@@ -77,11 +77,27 @@ Three steps - the env var alone is not enough:
 Before trusting a new league, check it has a real QB slot (slot 0, not TQB
 slot 1), a K slot, and enough free agents per position for your draft size.
 
+### Draft year
+
+Nothing to change for a new season. The year is a box in the lobby, it
+defaults to the current calendar year, and ESPN keeps a league's id when the
+league is renewed, so `ESPN_LEAGUE_ID` carries over untouched.
+
+- Changing the year in the lobby checks ESPN has that season for the league
+  first, then reloads every open board's pool.
+- A year chosen in the lobby lasts until the end of that calendar year, so
+  next year's lobby opens on next year even though it's the same room.
+- Start pins the year. A running or finished draft keeps it, and so do its
+  saved results and exports, which label their stat columns with it
+  (`proj_2027`, `actual_2026`).
+
+If the lobby says ESPN has no season for the league yet, the league hasn't been
+renewed for that year. Renew it on ESPN, or pick the previous year.
+
 ### Source leagues (all public, no auth)
 
 ```
 ESPN_LEAGUE_ID=271475       # West Hills FFL
-ESPN_SEASON=2026
 DRAFT_STORE=file
 ```
 
@@ -207,7 +223,7 @@ so unlike some sources this needs no residential egress.
 
 1. Create the new Vercel account and a free Upstash Redis database.
 2. Push this repo to GitHub, import it into the new Vercel account.
-3. Set environment variables: `ESPN_LEAGUE_ID`, `ESPN_SEASON`,
+3. Set environment variables: `ESPN_LEAGUE_ID`,
    `DRAFT_STORE=redis`, and the Upstash REST credentials. Both namings are
    accepted - `UPSTASH_REDIS_REST_URL`/`_TOKEN` from an upstash.com signup, or
    `KV_REST_API_URL`/`_TOKEN` from the Vercel Marketplace integration - so it

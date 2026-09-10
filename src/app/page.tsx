@@ -63,25 +63,37 @@ export default function Page() {
     setReady(true);
   }, []);
 
-  const loadPlayers = useCallback(async (force = false) => {
+  // The season whose pool the board should hold. A reply for any other year -
+  // one still in flight when the lobby switched - is dropped, never shown.
+  const wantSeason = useRef<number | null>(null);
+
+  const loadPlayers = useCallback(async (season: number, force = false) => {
+    wantSeason.current = season;
     setPoolBusy(true);
     try {
-      const res = await fetch('/api/players' + (force ? '?refresh=1' : ''), {
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/players?season=${season}` + (force ? '&refresh=1' : ''),
+        { cache: 'no-store' }
+      );
       const d = await res.json();
+      if (wantSeason.current !== season) return;
       if (d.error) setError(d.error);
       else setPlayers(d.players ?? []);
     } catch (e) {
-      setError(String(e));
+      if (wantSeason.current === season) setError(String(e));
     } finally {
-      setPoolBusy(false);
+      if (wantSeason.current === season) setPoolBusy(false);
     }
   }, []);
 
+  // The pool follows the room's season, so a year changed in anyone's lobby
+  // reloads every board. Cleared first: a count from the old year would lie.
+  const roomSeason = room?.season ?? null;
   useEffect(() => {
-    loadPlayers();
-  }, [loadPlayers]);
+    if (roomSeason === null) return;
+    setPlayers([]);
+    loadPlayers(roomSeason);
+  }, [roomSeason, loadPlayers]);
 
   const refresh = useCallback(async () => {
     try {
@@ -105,12 +117,12 @@ export default function Page() {
   // periodically so the board is current by the time anyone hits Start -
   // otherwise a tab opened beforehand would draft against a stale list.
   useEffect(() => {
-    if (roomStatus !== 'lobby') return;
+    if (roomStatus !== 'lobby' || roomSeason === null) return;
     const t = setInterval(() => {
-      if (!document.hidden) loadPlayers();
+      if (!document.hidden) loadPlayers(roomSeason);
     }, POOL_REFRESH_MS);
     return () => clearInterval(t);
-  }, [roomStatus, loadPlayers]);
+  }, [roomStatus, roomSeason, loadPlayers]);
 
   useEffect(() => {
     const on = () => setHidden(document.hidden);
@@ -303,16 +315,29 @@ export default function Page() {
     setWatch(null);
   }
 
-  const start = (pickSeconds: number, testMode: boolean) =>
+  const start = (pickSeconds: number, testMode: boolean, season: number) =>
     act(async () => {
       if (!identity) return;
       const data = await post('/api/start', {
         token: identity.token,
         pickSeconds,
         testMode,
+        season,
       });
       setRoom(data.room);
     });
+
+  /** Deliberately not behind act()'s busy flag: the year box saves on blur,
+      usually on the way to Start, and a disabled Start would eat that click. */
+  async function changeSeason(season: number) {
+    if (!identity) return;
+    try {
+      const data = await post('/api/season', { token: identity.token, season });
+      setRoom(data.room);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function draft(playerId: number) {
     if (!identity) return;
@@ -373,7 +398,7 @@ export default function Page() {
   const saveResults = () =>
     act(async () => {
       if (!identity) return;
-      const label = prompt('Name these results', `${new Date().getFullYear()} season`);
+      const label = prompt('Name these results', `${room?.season ?? new Date().getFullYear()} season`);
       if (label === null) return;
       await post('/api/drafts', { token: identity.token, label });
       setError(null);
@@ -447,11 +472,12 @@ export default function Page() {
           meId={identity?.id ?? null}
           onStart={start}
           onKick={kick}
+          onSeason={changeSeason}
           busy={busy}
           error={error}
           poolCount={players.length}
           poolBusy={poolBusy}
-          onRefreshPool={() => loadPlayers(true)}
+          onRefreshPool={() => { loadPlayers(room.season, true); }}
         />
         <p className="note" style={{ textAlign: 'center' }}>
           {identity ? (
@@ -485,6 +511,7 @@ export default function Page() {
             {room.test && <span className="testtag">TEST DRAFT</span>}
           </h1>
           <p className="note" style={{ margin: 0 }}>
+            {room.season} draft ·{' '}
             {watching ? (
               <>
                 Watching <strong>{viewDrafter?.name ?? '—'}</strong> · pick #
@@ -623,7 +650,7 @@ export default function Page() {
       {done && (
         <div className="panel donepanel">
           <div>
-            <h2 style={{ margin: 0 }}>Draft results</h2>
+            <h2 style={{ margin: 0 }}>{room.season} draft results</h2>
             <p className="note" style={{ margin: '4px 0 0' }}>
               Saved on the server too — these links work any time, for everyone.
             </p>
@@ -688,6 +715,7 @@ export default function Page() {
         </div>
 
         <PlayerTable
+          season={room.season}
           players={available}
           counts={myCounts}
           isMyTurn={canDraft && !done}

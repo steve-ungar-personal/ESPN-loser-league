@@ -10,10 +10,29 @@ export interface Player {
   espnRank: number | null;
   adp: number | null;
   auctionValue: number | null;
-  proj2026: number | null;
-  actual2025: number | null;
+  /** Projected points for the draft's season. */
+  proj: number | null;
+  /** Actual points in the season before it. */
+  prevActual: number | null;
   injuryStatus: string | null;
   percentOwned: number | null;
+}
+
+/** How player rows were stored before the stat fields lost their years. */
+type LegacyPlayer = Player & { proj2026?: number | null; actual2025?: number | null };
+
+/**
+ * Reads a stored player row of either vintage. Archives and pick snapshots
+ * written before the rename carry proj2026 / actual2025, and a saved draft is
+ * kept for good, so those names have to stay readable.
+ */
+export function readPlayer(row: Player): Player {
+  const { proj2026, actual2025, ...rest } = row as LegacyPlayer;
+  return {
+    ...rest,
+    proj: rest.proj ?? proj2026 ?? null,
+    prevActual: rest.prevActual ?? actual2025 ?? null,
+  };
 }
 
 export interface Drafter {
@@ -70,6 +89,14 @@ export interface Room {
    */
   test?: boolean;
   /**
+   * The ESPN season chosen in the lobby. Unset means "this calendar year" -
+   * always read it through seasonOf(), which also expires a lobby choice once
+   * the year it was made in is over. Pinned by Start.
+   */
+  season?: number;
+  /** The calendar year `season` was chosen in. */
+  seasonChosenIn?: number;
+  /**
    * Every player as they were WHEN DRAFTED, keyed by id.
    *
    * This has to be captured at pick time, not at archive time. getPlayers()
@@ -102,7 +129,10 @@ export function emptyRoom(): Room {
 /** Drafter with the private token stripped — safe to send to any browser. */
 export type PublicDrafter = Omit<Drafter, 'token'>;
 
-export interface PublicRoom extends Omit<Room, 'drafters' | 'playerSnapshot'> {
+export interface PublicRoom
+  extends Omit<Room, 'drafters' | 'playerSnapshot' | 'season' | 'seasonChosenIn'> {
+  /** Always resolved - browsers never have to work out the default. */
+  season: number;
   drafters: PublicDrafter[];
   onClockSlot: number | null;
   onClockDrafterId: string | null;
@@ -124,6 +154,8 @@ export interface ArchivedDraft {
   /** When it was archived, not when it was drafted. */
   at: number;
   test: boolean;
+  /** Absent on drafts archived before seasons were per-room; see archiveSeason(). */
+  season?: number;
   status: RoomStatus;
   pickSeconds: number;
   startedAt: number | null;
@@ -132,12 +164,18 @@ export interface ArchivedDraft {
   players: Player[];
 }
 
+/** An old archive has no season, but it was drafted in the year it started. */
+export function archiveSeason(d: { season?: number; startedAt: number | null; at: number }): number {
+  return d.season ?? new Date(d.startedAt ?? d.at).getFullYear();
+}
+
 /** The index row. Small on purpose - the list page must never load drafts. */
 export interface ArchiveSummary {
   id: string;
   label: string;
   at: number;
   test: boolean;
+  season?: number;
   drafters: number;
   picks: number;
 }

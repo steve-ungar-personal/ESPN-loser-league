@@ -1,12 +1,17 @@
 import type { Player, Pos } from './types';
 
-const SEASON = Number(process.env.ESPN_SEASON ?? 2026);
+/**
+ * The league id carries over when ESPN renews a league for a new season, so it
+ * is the one thing that can live in env for good. The season does not: it is
+ * chosen per room, and every function here takes it as an argument.
+ */
 const LEAGUE_ID = process.env.ESPN_LEAGUE_ID ?? '1005162176';
 const HOST = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl';
 
-const LEAGUE_URL = `${HOST}/seasons/${SEASON}/segments/0/leagues/${LEAGUE_ID}`;
-const SETTINGS_URL = `${LEAGUE_URL}?view=mSettings`;
-const TEAMS_URL = `${HOST}/seasons/${SEASON}?view=proTeamSchedules_wl`;
+const leagueUrl = (season: number) =>
+  `${HOST}/seasons/${season}/segments/0/leagues/${LEAGUE_ID}`;
+const settingsUrl = (season: number) => `${leagueUrl(season)}?view=mSettings`;
+const teamsUrl = (season: number) => `${HOST}/seasons/${season}?view=proTeamSchedules_wl`;
 
 /** ESPN defaultPositionId -> our position. Anything else (D/ST etc) is dropped. */
 const POS_MAP: Record<number, Pos> = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K' };
@@ -19,21 +24,56 @@ const POOL_LIMIT = 1200;
 const CACHE_MS = 15 * 60 * 1000;
 
 type TeamInfo = { abbrev: string; bye: number | null };
+type Cached<T> = { at: number; data: T };
 
 /** ESPN publishes several rank sets; using the wrong one mis-sorts the board. */
 type RankType = 'PPR' | 'STANDARD';
-let rankCache: { at: number; value: RankType } | null = null;
+
+// Every cache is keyed by season. Two seasons must never share a pool: the
+// lobby can switch years, and stale data from the wrong one would be worse
+// than an error.
+const rankCache = new Map<number, Cached<RankType>>();
+const teamCache = new Map<number, Cached<Map<number, TeamInfo>>>();
+const poolCache = new Map<number, Cached<Player[]>>();
+const inflight = new Map<number, Promise<Player[]>>();
+
+function fresh<T>(c: Cached<T> | undefined): c is Cached<T> {
+  return !!c && Date.now() - c.at < CACHE_MS;
+}
+
+/**
+ * Picking a draft year ESPN cannot serve is the likely failure now that the
+ * year is typed into the lobby, so it gets a sentence rather than a status
+ * code. 404: the season (or this league's copy of it) does not exist yet.
+ * 401/403: the league is private that year, or did not exist then.
+ */
+function seasonError(status: number, season: number): Error {
+  if (status === 404) {
+    return new Error(
+      `ESPN has no ${season} season for this league yet - it may not have been ` +
+      `renewed. Pick another draft year.`
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new Error(
+      `ESPN will not share this league's ${season} season - it is private that ` +
+      `year, or the league did not exist yet. Pick another draft year.`
+    );
+  }
+  return new Error(`ESPN returned ${status} for the ${season} season.`);
+}
 
 /**
  * Rank the board the way the source league actually scores. A PPR board in a
  * standard league (or vice versa) silently orders players wrong, and rank is
  * the default sort, so it matters more than it looks.
  */
-async function fetchRankType(): Promise<RankType> {
-  if (rankCache && Date.now() - rankCache.at < CACHE_MS) return rankCache.value;
+async function fetchRankType(season: number): Promise<RankType> {
+  const hit = rankCache.get(season);
+  if (fresh(hit)) return hit.data;
   let value: RankType = 'PPR';
   try {
-    const res = await fetch(SETTINGS_URL, { cache: 'no-store' });
+    const res = await fetch(settingsUrl(season), { cache: 'no-store' });
     if (res.ok) {
       const j = await res.json();
       const t = j?.settings?.scoringSettings?.playerRankType;
@@ -42,19 +82,16 @@ async function fetchRankType(): Promise<RankType> {
   } catch {
     // Fall back to PPR rather than failing the whole pool fetch.
   }
-  rankCache = { at: Date.now(), value };
+  rankCache.set(season, { at: Date.now(), data: value });
   return value;
 }
 
-let teamCache: { at: number; data: Map<number, TeamInfo> } | null = null;
-let poolCache: { at: number; data: Player[] } | null = null;
-let inflight: Promise<Player[]> | null = null;
+async function fetchProTeams(season: number): Promise<Map<number, TeamInfo>> {
+  const hit = teamCache.get(season);
+  if (fresh(hit)) return hit.data;
 
-async function fetchProTeams(): Promise<Map<number, TeamInfo>> {
-  if (teamCache && Date.now() - teamCache.at < CACHE_MS) return teamCache.data;
-
-  const res = await fetch(TEAMS_URL, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`ESPN proTeams ${res.status}`);
+  const res = await fetch(teamsUrl(season), { cache: 'no-store' });
+  if (!res.ok) throw seasonError(res.status, season);
   const json = await res.json();
 
   const map = new Map<number, TeamInfo>();
@@ -64,7 +101,7 @@ async function fetchProTeams(): Promise<Map<number, TeamInfo>> {
       bye: typeof t.byeWeek === 'number' && t.byeWeek > 0 ? t.byeWeek : null,
     });
   }
-  teamCache = { at: Date.now(), data: map };
+  teamCache.set(season, { at: Date.now(), data: map });
   return map;
 }
 
@@ -87,8 +124,8 @@ function num(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
-async function fetchPool(): Promise<Player[]> {
-  const [teams, rankType] = await Promise.all([fetchProTeams(), fetchRankType()]);
+async function fetchPool(season: number): Promise<Player[]> {
+  const [teams, rankType] = await Promise.all([fetchProTeams(season), fetchRankType(season)]);
 
   const filter = {
     players: {
@@ -99,11 +136,11 @@ async function fetchPool(): Promise<Player[]> {
     },
   };
 
-  const res = await fetch(`${LEAGUE_URL}?view=kona_player_info`, {
+  const res = await fetch(`${leagueUrl(season)}?view=kona_player_info`, {
     headers: { 'x-fantasy-filter': JSON.stringify(filter) },
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error(`ESPN players ${res.status}`);
+  if (!res.ok) throw seasonError(res.status, season);
   const json = await res.json();
 
   const out: Player[] = [];
@@ -129,8 +166,8 @@ async function fetchPool(): Promise<Player[]> {
       espnRank: num(rank),
       adp: num(own.averageDraftPosition),
       auctionValue: num(own.auctionValueAverage),
-      proj2026: statTotal(p.stats, SEASON, 1),
-      actual2025: statTotal(p.stats, SEASON - 1, 0),
+      proj: statTotal(p.stats, season, 1),
+      prevActual: statTotal(p.stats, season - 1, 0),
       injuryStatus: p.injuryStatus ?? null,
       percentOwned: num(own.percentOwned),
     });
@@ -141,33 +178,37 @@ async function fetchPool(): Promise<Player[]> {
   return out;
 }
 
-/** Cached, de-duplicated fetch of the undrafted pool. */
-export async function getPlayers(force = false): Promise<Player[]> {
-  if (!force && poolCache && Date.now() - poolCache.at < CACHE_MS) {
-    return poolCache.data;
-  }
-  if (inflight) return inflight;
+/** Cached, de-duplicated fetch of one season's undrafted pool. */
+export async function getPlayers(season: number, force = false): Promise<Player[]> {
+  const hit = poolCache.get(season);
+  if (!force && fresh(hit)) return hit.data;
 
-  inflight = fetchPool()
-    .then((data) => {
-      poolCache = { at: Date.now(), data };
-      return data;
-    })
-    .finally(() => {
-      inflight = null;
-    });
+  let run = inflight.get(season);
+  if (!run) {
+    run = fetchPool(season)
+      .then((data) => {
+        poolCache.set(season, { at: Date.now(), data });
+        return data;
+      })
+      .finally(() => {
+        inflight.delete(season);
+      });
+    inflight.set(season, run);
+  }
 
   try {
-    return await inflight;
+    return await run;
   } catch (err) {
-    // Serve stale data rather than breaking a live draft on a blip from ESPN.
-    if (poolCache) return poolCache.data;
+    // Serve stale data rather than breaking a live draft on a blip from ESPN -
+    // but only this season's. Another year's pool is not a fallback.
+    const stale = poolCache.get(season);
+    if (stale) return stale.data;
     throw err;
   }
 }
 
-export async function getRankType(): Promise<RankType> {
-  return fetchRankType();
+export async function getRankType(season: number): Promise<RankType> {
+  return fetchRankType(season);
 }
 
-export const espnConfig = { season: SEASON, leagueId: LEAGUE_ID, poolLimit: POOL_LIMIT };
+export const espnConfig = { leagueId: LEAGUE_ID, poolLimit: POOL_LIMIT };

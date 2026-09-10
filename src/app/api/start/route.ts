@@ -4,6 +4,8 @@ import { toPublicRoom, drafterByToken, DraftError } from '@/lib/draft';
 import {
   MIN_PICK_SECONDS, MAX_PICK_SECONDS, START_DELAY_SECONDS, BOT_COUNT,
 } from '@/lib/roster';
+import { getPlayers } from '@/lib/espn';
+import { seasonOf, parseSeason, seasonRangeMessage, currentYear } from '@/lib/season';
 import { json, fail, body } from '@/lib/api';
 import type { Drafter } from '@/lib/types';
 
@@ -13,12 +15,23 @@ export async function POST(req: Request) {
   try {
     // pickSeconds arrives as a number normally, but an emptied number input
     // sends '' - accept both so the check below can reject it properly.
-    const { token, pickSeconds, testMode } = await body<{
+    const { token, pickSeconds, testMode, season } = await body<{
       token?: string;
       pickSeconds?: number | string;
       testMode?: boolean;
+      season?: number | string;
     }>(req);
     const store = await getStore();
+
+    // Start carries the year that is in the lobby box, so a year typed and
+    // not yet saved still counts. A draft whose pool will not load would have
+    // nothing to draft or autopick from, so that is checked before starting.
+    let chosen: number | null = null;
+    if (season !== undefined && season !== null && season !== '') {
+      chosen = parseSeason(season);
+      if (chosen === null) throw new DraftError(seasonRangeMessage());
+      await getPlayers(chosen);
+    }
 
     const { room } = await store.update((r) => {
       const me = drafterByToken(r, token ?? null);
@@ -75,6 +88,10 @@ export async function POST(req: Request) {
       // Pressing Start is what assigns the role. Friendly league: it always
       // moves to whoever started, rather than sticking to a previous holder.
       r.commissionerId = me.id;
+
+      // Pinned, so the draft keeps its season however long it runs.
+      r.season = chosen ?? seasonOf(r);
+      r.seasonChosenIn = currentYear();
 
       r.status = 'active';
       r.paused = false;

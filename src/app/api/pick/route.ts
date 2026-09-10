@@ -7,6 +7,7 @@ import {
   runAutopickIfExpired,
   DraftError,
 } from '@/lib/draft';
+import { seasonOf } from '@/lib/season';
 import { json, fail, body } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -17,9 +18,11 @@ export async function POST(req: Request) {
     const id = Number(playerId);
     if (!Number.isInteger(id)) throw new DraftError('Missing playerId.');
 
-    const players = await getPlayers();
-    const byId = new Map(players.map((p) => [p.id, p]));
     const store = await getStore();
+    // The season is fixed once a draft starts, so this read cannot go stale
+    // on it before the update below.
+    const players = await getPlayers(seasonOf(await store.read()));
+    const byId = new Map(players.map((p) => [p.id, p]));
 
     const { room, result } = await store.update((r) => {
       const me = drafterByToken(r, token ?? null);

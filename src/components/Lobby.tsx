@@ -2,15 +2,17 @@
 import { useEffect, useState } from 'react';
 import type { PublicRoom } from '@/lib/types';
 import { ROSTER_SIZE, MIN_PICK_SECONDS, MAX_PICK_SECONDS, BOT_COUNT } from '@/lib/roster';
+import { MIN_SEASON, maxSeason, parseSeason, seasonRangeMessage } from '@/lib/season';
 
 export default function Lobby({
-  room, meId, onStart, onKick,
+  room, meId, onStart, onKick, onSeason,
   busy, error, poolCount, poolBusy, onRefreshPool,
 }: {
   room: PublicRoom;
   meId: string | null;
-  onStart: (pickSeconds: number, testMode: boolean) => void;
+  onStart: (pickSeconds: number, testMode: boolean, season: number) => void;
   onKick: (drafterId: string) => void;
+  onSeason: (season: number) => void;
   busy: boolean;
   error: string | null;
   poolCount: number;
@@ -20,6 +22,12 @@ export default function Lobby({
   const [secs, setSecs] = useState(room.pickSeconds);
   const [testMode, setTestMode] = useState(false);
   const [alerts, setAlerts] = useState<string>('default');
+  const [year, setYear] = useState(String(room.season));
+
+  // Anyone in the lobby can change the year, so follow the room when they do.
+  useEffect(() => {
+    setYear(String(room.season));
+  }, [room.season]);
 
   useEffect(() => {
     try {
@@ -35,6 +43,11 @@ export default function Lobby({
   const canAct = meId !== null;
   const solo = room.drafters.length === 1;
   const enough = room.drafters.length >= 2 || (solo && testMode);
+  const chosenYear = parseSeason(year);
+
+  function saveYear() {
+    if (chosenYear !== null && chosenYear !== room.season) onSeason(chosenYear);
+  }
 
   async function askAlerts() {
     try {
@@ -47,7 +60,7 @@ export default function Lobby({
 
   return (
     <div className="panel stack" style={{ maxWidth: 520, margin: '48px auto' }}>
-      <h1>Waiting to start</h1>
+      <h1>Waiting to start the {room.season} draft</h1>
       <p className="note">
         {room.drafters.length} drafter{room.drafters.length === 1 ? '' : 's'} in.
         {' '}Each drafts {ROSTER_SIZE} players ({room.drafters.length * ROSTER_SIZE} picks total).
@@ -79,9 +92,26 @@ export default function Lobby({
         ))}
       </ul>
 
+      {canAct && (
+        <>
+          {/* Saves on blur, so every board reloads the new year's pool before
+              anyone presses Start. Start also carries whatever is in the box. */}
+          <label className="field">
+            Draft year — which ESPN season to draft from
+            <input
+              type="number" min={MIN_SEASON} max={maxSeason()} value={year}
+              onChange={(e) => setYear(e.target.value)}
+              onBlur={saveYear}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            />
+          </label>
+          {chosenYear === null && <div className="err">{seasonRangeMessage()}</div>}
+        </>
+      )}
+
       <div className="spread poolrow">
         <span className="note">
-          {poolCount.toLocaleString()} undrafted players loaded
+          {poolCount.toLocaleString()} undrafted players loaded for {room.season}
         </span>
         <button className="sm" disabled={poolBusy} onClick={onRefreshPool}>
           {poolBusy ? 'Refreshing…' : 'Refresh pool'}
@@ -130,11 +160,13 @@ export default function Lobby({
 
           <button
             className="primary"
-            disabled={busy || !enough}
-            onClick={() => onStart(secs, testMode && solo)}
+            disabled={busy || !enough || chosenYear === null}
+            onClick={() => {
+              if (chosenYear !== null) onStart(secs, testMode && solo, chosenYear);
+            }}
           >
             {enough
-              ? testMode && solo ? 'Start test draft' : 'Start draft'
+              ? testMode && solo ? `Start ${chosenYear ?? ''} test draft` : `Start ${chosenYear ?? ''} draft`
               : 'Need at least 2 drafters'}
           </button>
           <p className="note" style={{ margin: 0 }}>

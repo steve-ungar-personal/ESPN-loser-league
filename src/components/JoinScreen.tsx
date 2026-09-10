@@ -24,7 +24,7 @@ export default function JoinScreen({
     <div className="panel stack" style={{ maxWidth: 460, margin: '48px auto' }}>
       <h1>Juan Pena Memorial Loser League</h1>
       <p className="note">
-        Draft from the players still undrafted in the ESPN league.
+        Draft from the players still undrafted in the {room ? `${room.season} ` : ''}ESPN league.
         Enter your name and the draft position you want.
       </p>
 

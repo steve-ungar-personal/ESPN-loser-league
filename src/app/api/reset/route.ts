@@ -4,6 +4,7 @@ import {
   toPublicRoom, drafterByToken, requireAdmin, buildArchive, DraftError,
 } from '@/lib/draft';
 import { getPlayers } from '@/lib/espn';
+import { seasonOf } from '@/lib/season';
 import { json, fail, body } from '@/lib/api';
 import type { Player } from '@/lib/types';
 
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
         // fills in for rooms drafted before that snapshot existed.
         let players: Player[] = [];
         try {
-          players = await getPlayers();
+          players = await getPlayers(seasonOf(before));
         } catch (err) {
           console.error('[reset] player pool unavailable, using the snapshot:', err);
         }

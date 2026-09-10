@@ -8,7 +8,7 @@
  *
  * Usage: node scripts/measure-draft-lag.mjs [season] [sampleSize]
  */
-const SEASON = Number(process.argv[2] ?? 2026);
+const SEASON = Number(process.argv[2] ?? new Date().getFullYear());
 const SAMPLE = Number(process.argv[3] ?? 500);
 const HOST = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl';
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K' };

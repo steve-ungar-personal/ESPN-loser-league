@@ -157,6 +157,7 @@ export class RedisStore implements DraftStore {
       label: draft.label,
       at: draft.at,
       test: draft.test,
+      season: draft.season,
       drafters: draft.drafters.length,
       picks: draft.picks.length,
     });

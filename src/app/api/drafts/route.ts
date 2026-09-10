@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { getStore } from '@/lib/store';
 import { getPlayers } from '@/lib/espn';
+import { seasonOf } from '@/lib/season';
 import {
   drafterByToken, requireAdmin, buildArchive, DraftError,
 } from '@/lib/draft';
@@ -36,13 +37,14 @@ export async function POST(req: Request) {
     requireAdmin(room, drafterByToken(room, token ?? null), 'save the results');
     if (room.picks.length === 0) throw new DraftError('There is nothing to save yet.');
 
-    const clean = (label ?? '').trim().slice(0, 60) || new Date().toISOString().slice(0, 10);
+    const season = seasonOf(room);
+    const clean = (label ?? '').trim().slice(0, 60) || `${season} season`;
     // The pick-time snapshot carries the players; the live pool is only a
     // fallback for rooms drafted before it existed, so a dead ESPN call must
     // not be able to block a save.
     let players: Player[] = [];
     try {
-      players = await getPlayers();
+      players = await getPlayers(season);
     } catch (err) {
       console.error('[drafts] player pool unavailable, using the snapshot:', err);
     }

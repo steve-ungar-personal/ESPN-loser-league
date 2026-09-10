@@ -11,7 +11,7 @@
  */
 const LEAGUE = process.argv[2] ?? '84508';
 const MAX_MIN = Number(process.argv[3] ?? 240);
-const SEASON = 2026;
+const SEASON = new Date().getFullYear();
 const HOST = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl';
 const POS = { 1: 'QB', 2: 'RB', 3: 'WR', 4: 'TE', 5: 'K' };
 const EVERY_MS = 60_000;

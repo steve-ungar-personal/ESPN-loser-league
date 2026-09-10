@@ -4,7 +4,7 @@
  *
  * Usage: node scripts/find-public-league.mjs [season] [count]
  */
-const SEASON = Number(process.argv[2] ?? 2025);
+const SEASON = Number(process.argv[2] ?? new Date().getFullYear());
 const WANT = Number(process.argv[3] ?? 6);
 const HOST = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl';
 
