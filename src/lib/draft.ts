@@ -173,6 +173,32 @@ export function applyPick(
   return pick;
 }
 
+/**
+ * The pool to resolve this room's picks against: the live ESPN pool plus
+ * every drafted player as captured at pick time.
+ *
+ * getPlayers() is ESPN free agents only, and the players this league drafts
+ * are free agents in the real league too - so they are picked up there, and
+ * drop out of the pool, from the moment the draft is over. Resolving picks
+ * against the live pool alone then turns them into blank names, and worse,
+ * countRoster skips anything it cannot find, so a drafter whose player got
+ * picked up would have an open slot again.
+ *
+ * Only players actually on a pick are added: a snapshot row whose pick was
+ * undone must not come back as available. Where both exist the pick-time row
+ * wins, matching buildArchive. Drafted rows go last, so the pool keeps its
+ * rank order.
+ */
+export function withDrafted(room: Room, pool: Player[]): Player[] {
+  const drafted = new Map<number, Player>();
+  for (const p of room.picks) {
+    const row = room.playerSnapshot?.[String(p.playerId)];
+    if (row) drafted.set(p.playerId, readPlayer(row));
+  }
+  if (drafted.size === 0) return pool;
+  return [...pool.filter((p) => !drafted.has(p.id)), ...drafted.values()];
+}
+
 /** Best available player who fits an open slot for the drafter on the clock. */
 export function bestAvailableFor(
   room: Room,

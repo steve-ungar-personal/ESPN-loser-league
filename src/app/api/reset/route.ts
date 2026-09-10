@@ -63,6 +63,10 @@ export async function POST(req: Request) {
       requireAdmin(r, me, 'reset the draft');
 
       r.picks = [];
+      // The snapshot only ever describes picks, and those are gone (and
+      // archived above). Kept, it would ride along on every poll's read and
+      // write of the room, one draft's worth larger each season.
+      delete r.playerSnapshot;
       r.status = 'lobby';
       r.paused = false;
       r.startsAt = null;

@@ -5,6 +5,7 @@ import {
   toPublicRoom,
   drafterByToken,
   runAutopickIfExpired,
+  withDrafted,
   DraftError,
 } from '@/lib/draft';
 import { seasonOf } from '@/lib/season';
@@ -21,12 +22,16 @@ export async function POST(req: Request) {
     const store = await getStore();
     // The season is fixed once a draft starts, so this read cannot go stale
     // on it before the update below.
-    const players = await getPlayers(seasonOf(await store.read()));
-    const byId = new Map(players.map((p) => [p.id, p]));
+    const pool = await getPlayers(seasonOf(await store.read()));
 
     const { room, result } = await store.update((r) => {
       const me = drafterByToken(r, token ?? null);
       if (!me) throw new DraftError('Unknown drafter.', 403);
+
+      // Drafted players can leave ESPN's pool mid-draft; roster limits must
+      // still count them, so resolve against the room as it is right now.
+      const players = withDrafted(r, pool);
+      const byId = new Map(players.map((p) => [p.id, p]));
 
       // Settle any lapsed clock first, so a stale tab cannot pick into a turn
       // that has already been auto-drafted away.

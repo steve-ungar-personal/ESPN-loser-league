@@ -1,6 +1,8 @@
 import { getStore } from '@/lib/store';
 import { getPlayers } from '@/lib/espn';
-import { toPublicRoom, runAutopickIfExpired, drafterByToken, autopickDue } from '@/lib/draft';
+import {
+  toPublicRoom, runAutopickIfExpired, drafterByToken, autopickDue, withDrafted,
+} from '@/lib/draft';
 import { seasonOf } from '@/lib/season';
 import { json, fail } from '@/lib/api';
 
@@ -26,9 +28,12 @@ export async function GET(req: Request) {
     // and only a lapsed clock needs it at all. The store lock keeps the pick
     // single-shot; runAutopickIfExpired re-checks against fresh state.
     if (autopickDue(room)) {
-      const players = await getPlayers(seasonOf(room));
-      const byId = new Map(players.map((p) => [p.id, p]));
-      ({ room } = await store.update((r) => runAutopickIfExpired(r, players, byId)));
+      const pool = await getPlayers(seasonOf(room));
+      ({ room } = await store.update((r) => {
+        // Against the fresh room, so roster counts see every pick made so far.
+        const players = withDrafted(r, pool);
+        return runAutopickIfExpired(r, players, new Map(players.map((p) => [p.id, p])));
+      }));
     }
 
     const me = drafterByToken(room, token);

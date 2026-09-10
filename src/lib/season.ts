@@ -27,12 +27,18 @@ export function maxSeason(now = new Date()): number {
  * even though the room itself is the same record as last year's.
  */
 export function seasonOf(
-  room: Pick<Room, 'status' | 'season' | 'seasonChosenIn'>,
+  room: Pick<Room, 'status' | 'season' | 'seasonChosenIn' | 'startedAt'>,
   now = new Date()
 ): number {
   const year = currentYear(now);
+  if (room.status !== 'lobby') {
+    if (room.season !== undefined) return room.season;
+    // Started before seasons were pinned: it was drafted the year it began,
+    // and must not relabel itself when the calendar turns over.
+    if (room.startedAt !== null) return new Date(room.startedAt).getFullYear();
+    return year;
+  }
   if (room.season === undefined) return year;
-  if (room.status !== 'lobby') return room.season;
   return room.seasonChosenIn === year ? room.season : year;
 }
 

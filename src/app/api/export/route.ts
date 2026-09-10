@@ -1,7 +1,7 @@
 import { getStore } from '@/lib/store';
 import { getPlayers } from '@/lib/espn';
 import { json, fail } from '@/lib/api';
-import { DraftError } from '@/lib/draft';
+import { DraftError, withDrafted } from '@/lib/draft';
 import { slotFor, SLOT_LIMITS, ROSTER_SIZE } from '@/lib/roster';
 import { seasonOf } from '@/lib/season';
 import {
@@ -104,10 +104,10 @@ export async function GET(req: Request) {
 
     const store = await getStore();
 
-    // An archive resolves players from its OWN snapshot, never from
-    // getPlayers(). The live ESPN pool is reissued every season, so calling it
-    // here would export last year's draft as a list of blanks - which is the
-    // entire reason the snapshot is taken.
+    // Picks resolve from snapshots, never from getPlayers() alone. The live
+    // ESPN pool loses every player the real league picks up and is reissued
+    // every season, so relying on it exports a list of blanks - which is the
+    // entire reason the snapshots are taken.
     let room: Exportable;
     let players: Player[];
     let stamp: string;
@@ -131,7 +131,17 @@ export async function GET(req: Request) {
         status: live.status,
         season,
       };
-      players = await getPlayers(season);
+      // Every drafted player comes from the pick-time snapshot, so names
+      // survive the real league picking them up in free agency. The live pool
+      // only fills in rooms drafted before the snapshot existed - and since
+      // it adds nothing else, an ESPN outage must not break the download.
+      let pool: Player[] = [];
+      try {
+        pool = await getPlayers(season);
+      } catch (err) {
+        console.error('[export] player pool unavailable, using the snapshot:', err);
+      }
+      players = withDrafted(live, pool);
       stamp = new Date().toISOString().slice(0, 10);
       name = 'draft';
     }

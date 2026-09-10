@@ -9,7 +9,8 @@ import { slotOnClock, totalPicks } from './snake';
 import { countRoster, hasRoomFor, ROSTER_SIZE, START_DELAY_SECONDS } from './roster';
 import {
   applyPick, runAutopickIfExpired, onClockDrafter, applyUndo, buildArchive,
-  canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, autopickDue, DraftError,
+  canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, autopickDue, withDrafted,
+  DraftError,
 } from './draft';
 import { seasonOf, parseSeason, MIN_SEASON } from './season';
 import { COMMISSIONER_IDLE_MS } from './roster';
@@ -493,6 +494,50 @@ console.log('\nthe snapshot never reaches a browser');
     !('playerSnapshot' in (toPublicRoom(room) as unknown as Record<string, unknown>)));
 }
 
+console.log('\ndrafted players outlive the free-agent pool');
+{
+  const room = mkRoom(1);
+  const me = 'd1';
+  applyPick(room, me, pickIdFor(room, 'QB'), byId, false);
+  applyPick(room, me, pickIdFor(room, 'RB'), byId, false);
+  applyPick(room, me, pickIdFor(room, 'RB'), byId, false);
+
+  // The real league picks every one of them up in free agency, so ESPN's
+  // pool no longer lists them.
+  const taken = new Set(room.picks.map((p) => p.playerId));
+  const shrunk = players.filter((p) => !taken.has(p.id));
+  const bare = new Map(shrunk.map((p) => [p.id, p]));
+  eq('the live pool alone loses their roster slots', countRoster(room.picks, me, bare).RB, 0);
+
+  const resolved = withDrafted(room, shrunk);
+  const full = new Map(resolved.map((p) => [p.id, p]));
+  ok('every pick still resolves to a name',
+    room.picks.every((p) => !!full.get(p.playerId)?.name));
+  eq('roster counts still see them', countRoster(room.picks, me, full).RB, 2);
+  throws('so a third RB is still blocked',
+    () => applyPick(room, me, pickIdFor(room, 'RB'), full, false),
+    /RB slots are already full/i);
+
+  room.deadline = Date.now() - 1;
+  const auto = runAutopickIfExpired(room, resolved, full);
+  const chosen = full.get(auto!.playerId)!;
+  ok(`and autopick fills an open slot (took a ${chosen.pos})`,
+    chosen.pos !== 'RB' && chosen.pos !== 'QB');
+
+  const qbId = room.picks[0].playerId;
+  const moved = [...shrunk, { ...byId.get(qbId)!, proTeam: 'NEW' }];
+  eq('the pick-time row wins over a changed live one',
+    withDrafted(room, moved).find((p) => p.id === qbId)?.proTeam, 'XX');
+
+  // An undone pick leaves its snapshot row behind; it must not reappear.
+  room.playerSnapshot!['999999'] = mkPlayer(999999, 'QB', 1);
+  ok('a snapshot row with no pick is not put back in the pool',
+    !withDrafted(room, shrunk).some((p) => p.id === 999999));
+
+  ok('a room with no picks gets the pool untouched',
+    withDrafted(mkRoom(2), players) === players);
+}
+
 console.log('\nautopick only needs the pool once a clock lapses');
 {
   const room = mkRoom(2);
@@ -528,6 +573,13 @@ console.log('\ndraft year');
   eq('a started draft keeps its season into the new year', seasonOf(running, in2027), 2026);
   running.status = 'complete';
   eq('and so do its finished results', seasonOf(running, in2027), 2026);
+
+  // The room live when this shipped: finished, and never given a season.
+  const legacy = mkRoom(2);
+  legacy.status = 'complete';
+  legacy.startedAt = new Date(2026, 8, 2).getTime();
+  eq('a draft started before seasons were pinned keeps its start year',
+    seasonOf(legacy, in2027), 2026);
 
   eq('browsers always get a resolved season',
     typeof toPublicRoom(emptyRoom()).season, 'number');
