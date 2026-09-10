@@ -99,6 +99,21 @@ Two things to check before trusting a new source league: its `lineupSlotCounts`
 must include real QB (slot 0, not TQB slot 1) and K, and the free-agent pool
 must have enough depth per position for your draft.
 
+How stale the pool can be is its own question, since we draft from whoever ESPN
+still lists as a free agent. Two scripts measure the lag between a draft
+finishing and the public API reflecting it:
+
+```bash
+node scripts/measure-draft-lag.mjs 2026 500   # bounds it across random leagues
+node scripts/watch-draft-complete.mjs 84508   # times it exactly, on one league
+```
+
+The first probes random league ids for recent completions and checks whether
+their drafted players have left the pool yet, which bounds the lag from above.
+The second polls a single league every minute and timestamps two separate
+moments — `completeDate` appearing, and the pool actually shrinking — so the
+gap between them is the lag itself rather than an upper bound.
+
 To point at your own league (84508) it must first be made readable — either
 turn on *Make League Viewable to Public* in ESPN's LM tools, or add
 `espn_s2` / `SWID` cookie auth to `src/lib/espn.ts`.
