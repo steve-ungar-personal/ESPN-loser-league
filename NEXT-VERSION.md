@@ -496,14 +496,14 @@ Watch out for:
 - **Joining is already closed.** `/api/join` refuses once `status !== 'lobby'`,
   so nobody can wander into a running test. Good as-is.
 
-## 8. A page for saved drafts — review, download, delete
+## 8. A page for saved drafts — review and download
 
 **Depends on item 6.** Item 6 archives drafts; this is the front door to them.
 Build 6 first or the page has nothing to list.
 
 **The shape.** A `/drafts` route listing every archived draft — label, date,
 drafter count, pick count, a TEST tag from item 7's `room.test` — with the
-three existing export links per row, and a Delete.
+three existing export links per row, and a Delete on test drafts only.
 
 **Sketch.**
 
@@ -523,22 +523,62 @@ three existing export links per row, and a Delete.
   the archive's **snapshot** instead of `getPlayers()`. That is item 6's trap,
   and it is the whole reason the page is worth anything a year later.
 
-**Delete is the part to get right.** The list is not the live room, so
-`commissionerId` does not naturally apply — and this is the only destructive
-control in the app that no Reset can walk back.
+**Delete: only test drafts, and no authentication anywhere.**
 
-- **Test drafts:** deletable freely, by anyone, one tap. They are disposable by
-  definition and they are what will fill the list fastest.
-- **Real drafts:** require the current live-room commissioner's token **and** a
-  typed confirmation of the draft's label. The bare `confirm()` that Reset uses
-  in `page.tsx` is not enough for the only copy of a season. Put "Download
-  JSON" in the same dialog.
+The obvious design — gate delete on the commissioner — does not work and is not
+needed. It does not work because the archive list is not the live room: after a
+`clearDrafters` reset, `commissionerId` is `null` and *nobody* would qualify,
+so real drafts would become undeletable by accident rather than by decision.
+And it is not needed, because **"only me" already exists and costs nothing to
+use**: the Upstash Data Browser, reached through the Vercel login this project
+already has, is a capability nobody else in the league has. Item 1 documents
+the path (Vercel → Storage → `upstash-kv-green-fountain` → Data Browser). There
+is no reason to rebuild that as an identity system inside the app.
+
+So delete is split by **what is being deleted**, not by who is asking:
+
+- **Test drafts: anyone deletes them, one tap, no token, no confirmation
+  dialog.** They are worthless by definition and they are what will actually
+  clutter the list. Nothing is lost and nobody needs to be identified.
+- **Real drafts: no delete control in the app at all.** Not for the
+  commissioner, not for anyone. The button does not exist.
+- **If a real draft ever genuinely must go:** delete the `jpll:draft:<id>` key
+  and its index entry in the Upstash Data Browser. A once-in-years action, from
+  a laptop, by the one person who can.
+
+**Why dropping the real-draft button is not a cop-out.** Item 6's own numbers
+settle it: one draft a year, ~24 KB each, roughly 10,800 in the free tier.
+Deleting a real draft solves no problem the league actually has. The button's
+only realistic use is destroying the 2026 results by accident — and it is the
+one destructive control in the app that no Reset can walk back. Removing it
+removes the authentication question along with it.
+
+**The trade, stated plainly:** you cannot remove a real draft from your phone.
+Given the alternative is an auth system guarding a button that should not be
+pressed, that is the right way round.
+
+Mechanics:
+
 - **`DELETE /api/drafts/<id>`, never a GET.** A link prefetcher or a stray tap
-  must not be able to delete a season.
+  must not be able to delete anything.
+- **The server decides what is a test draft, not the caller.** Load the
+  archive's summary and refuse unless `test === true`. The client sends only an
+  id; a request claiming "this one is a test" is never believed. `room.test` is
+  safe to gate on precisely because item 7 sets it server-side in `/api/start`
+  and no client can write it.
+- **Fail closed on the unknown.** Any archive written before item 7 has no
+  `test` field at all, so `test === true` is false and it is not deletable.
+  That is the correct default: `archive/2026/` is exactly such a draft.
 - **Order the two writes so a failure is safe.** Remove the index entry first,
   then the `jpll:draft:<id>` key. A torn delete then leaves an orphaned,
   unreferenced key — invisible and harmless — instead of a list row pointing at
   nothing.
+
+**Rejected, for the record.** A device-bound owner key (a permanent blob in one
+browser's `localStorage`) is the same copyable-cookie problem item 4 describes,
+and a new phone or a cleared cache locks the owner out of their own archive.
+First-to-claim ownership is `if (!room.commissionerId)` again, and item 1 is
+what that cost. Do not re-propose either.
 
 Watch out for:
 
@@ -549,8 +589,8 @@ Watch out for:
   live in the repo.
 - **Nothing here needs a poll.** It is a static list: fetch on mount, no
   interval. Do not let it inherit `page.tsx`'s polling reflex.
-- **Deleting the draft you are looking at.** Navigate back to the list on
-  success rather than leaving a dead detail view behind.
+- **Deleting the test draft you are looking at.** Navigate back to the list
+  on success rather than leaving a dead detail view behind.
 - **Label collisions.** "2026 season" twice is confusing, not an error. Key on
   `id`, show the date beside the label, and let duplicates through rather than
   inventing a uniqueness rule nobody asked for.
