@@ -1,10 +1,22 @@
 import { getStore } from '@/lib/store';
 import { getPlayers } from '@/lib/espn';
 import { json, fail } from '@/lib/api';
+import { DraftError } from '@/lib/draft';
 import { slotFor, SLOT_LIMITS, ROSTER_SIZE } from '@/lib/roster';
-import type { SlotKey, Player, Room } from '@/lib/types';
+import type { SlotKey, Player, Room, PublicDrafter, Pick } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * The shape both the live room and an archive can be rendered from. The CSV
+ * builders only ever needed drafters and picks, so they take this instead of a
+ * full Room and work unchanged for either source.
+ */
+interface Exportable {
+  drafters: PublicDrafter[];
+  picks: Pick[];
+  status: string;
+}
 
 /** RFC 4180: wrap in quotes and double any embedded quote. */
 function cell(v: unknown): string {
@@ -18,7 +30,7 @@ function toCsv(rows: (string | number | null)[][]): string {
 }
 
 /** Every pick in draft order, with the full stat line for each player. */
-function picksCsv(room: Room, byId: Map<number, Player>): string {
+function picksCsv(room: Exportable, byId: Map<number, Player>): string {
   const header = [
     'overall', 'round', 'draft_slot', 'drafter', 'auto_picked',
     'player', 'position', 'roster_slot', 'nfl_team', 'bye',
@@ -42,7 +54,7 @@ function picksCsv(room: Room, byId: Map<number, Player>): string {
 }
 
 /** One row per team, one column per roster slot - the final rosters. */
-function rostersCsv(room: Room, byId: Map<number, Player>): string {
+function rostersCsv(room: Exportable, byId: Map<number, Player>): string {
   const template: SlotKey[] = (['QB', 'RB', 'TEWR', 'K'] as SlotKey[]).flatMap((k) =>
     Array.from({ length: SLOT_LIMITS[k] }, () => k)
   );
@@ -80,20 +92,43 @@ function rostersCsv(room: Room, byId: Map<number, Player>): string {
 
 export async function GET(req: Request) {
   try {
-    const format = (new URL(req.url).searchParams.get('format') ?? 'json').toLowerCase();
+    const params = new URL(req.url).searchParams;
+    const format = (params.get('format') ?? 'json').toLowerCase();
+    const draftId = params.get('draft');
 
     const store = await getStore();
-    const room = await store.read();
-    const players = await getPlayers();
-    const byId = new Map(players.map((p) => [p.id, p]));
 
-    const stamp = new Date().toISOString().slice(0, 10);
+    // An archive resolves players from its OWN snapshot, never from
+    // getPlayers(). The live ESPN pool is reissued every season, so calling it
+    // here would export last year's draft as a list of blanks - which is the
+    // entire reason the snapshot is taken.
+    let room: Exportable;
+    let players: Player[];
+    let stamp: string;
+    let name: string;
+
+    if (draftId) {
+      const draft = await store.readArchive(draftId);
+      if (!draft) throw new DraftError('No such saved draft.', 404);
+      room = draft;
+      players = draft.players;
+      stamp = new Date(draft.at).toISOString().slice(0, 10);
+      name = 'saved-draft';
+    } else {
+      const live = await store.read();
+      room = { drafters: live.drafters.map(({ token, ...rest }) => rest), picks: live.picks, status: live.status };
+      players = await getPlayers();
+      stamp = new Date().toISOString().slice(0, 10);
+      name = 'draft';
+    }
+
+    const byId = new Map(players.map((p) => [p.id, p]));
 
     if (format === 'csv' || format === 'picks') {
       return new Response(picksCsv(room, byId), {
         headers: {
           'content-type': 'text/csv; charset=utf-8',
-          'content-disposition': `attachment; filename="draft-picks-${stamp}.csv"`,
+          'content-disposition': `attachment; filename="${name}-picks-${stamp}.csv"`,
           'cache-control': 'no-store',
         },
       });
@@ -103,7 +138,7 @@ export async function GET(req: Request) {
       return new Response(rostersCsv(room, byId), {
         headers: {
           'content-type': 'text/csv; charset=utf-8',
-          'content-disposition': `attachment; filename="draft-rosters-${stamp}.csv"`,
+          'content-disposition': `attachment; filename="${name}-rosters-${stamp}.csv"`,
           'cache-control': 'no-store',
         },
       });
@@ -114,9 +149,7 @@ export async function GET(req: Request) {
       exportedAt: new Date().toISOString(),
       status: room.status,
       rosterFormat: SLOT_LIMITS,
-      drafters: room.drafters
-        .map(({ token, ...rest }) => rest)
-        .sort((a, b) => a.slot - b.slot),
+      drafters: room.drafters.slice().sort((a, b) => a.slot - b.slot),
       picks: room.picks.map((p) => {
         const pl = byId.get(p.playerId);
         const who = room.drafters.find((d) => d.id === p.drafterId);

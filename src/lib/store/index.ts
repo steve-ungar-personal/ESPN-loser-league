@@ -1,18 +1,27 @@
-import type { Room } from '../types';
+import type { Room, ArchivedDraft, ArchiveSummary } from '../types';
 import { FileStore } from './fileStore';
 
 /**
- * Everything the draft needs from storage. Swapping backends means
- * implementing these two methods, nothing else.
+ * Everything the draft needs from storage.
  *
  * `update` must be atomic: read, mutate, persist, with no interleaving.
  * That is what stops two people drafting the same player on the same tick.
  * FileStore does it with an in-process mutex (single dev process);
  * RedisStore does it with a compare-and-set (many serverless instances).
+ *
+ * The archive half is deliberately NOT part of that atomicity. Archives live
+ * under their own keys, never inside the room: `jpll:room` is read and
+ * rewritten on every poll, so anything kept in it costs its own size in
+ * bandwidth on every tick. A summary index makes the list page cheap; the
+ * full document is only ever read on demand.
  */
 export interface DraftStore {
   read(): Promise<Room>;
   update<T>(fn: (room: Room) => T): Promise<{ room: Room; result: T }>;
+  archive(draft: ArchivedDraft): Promise<void>;
+  listArchives(): Promise<ArchiveSummary[]>;
+  readArchive(id: string): Promise<ArchivedDraft | null>;
+  deleteArchive(id: string): Promise<void>;
 }
 
 let store: DraftStore | null = null;

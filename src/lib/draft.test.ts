@@ -5,7 +5,11 @@
 import { emptyRoom, type Player, type Room, type Drafter } from './types';
 import { slotOnClock, totalPicks } from './snake';
 import { countRoster, hasRoomFor, ROSTER_SIZE, START_DELAY_SECONDS } from './roster';
-import { applyPick, runAutopickIfExpired, onClockDrafter, DraftError } from './draft';
+import {
+  applyPick, runAutopickIfExpired, onClockDrafter, applyUndo, buildArchive,
+  canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, DraftError,
+} from './draft';
+import { COMMISSIONER_IDLE_MS } from './roster';
 
 let passed = 0;
 let failed = 0;
@@ -306,6 +310,184 @@ console.log('\nfull draft to completion');
     const c = countRoster(room.picks, d.id, byId);
     eq(`${d.name} roster is legal`, [c.QB, c.RB, c.TEWR, c.K], [1, 2, 3, 1]);
   }
+}
+
+// ---------- undo ----------
+
+console.log('\nundo, paused only');
+{
+  const room = mkRoom(3);
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+  applyPick(room, 'd2', pickIdFor(room, 'RB'), byId, false);
+
+  throws('refuses while the draft is running', () => applyUndo(room),
+    /Pause the draft/);
+  eq('nothing was popped', room.picks.length, 2);
+
+  room.paused = true;
+  room.deadline = null;
+  const undone = applyUndo(room);
+  eq('popped the last pick only', room.picks.length, 1);
+  eq('popped the right one', undone.drafterId, 'd2');
+  eq('the remaining pick is the first', room.picks[0].drafterId, 'd1');
+  eq('still paused afterwards', room.paused, true);
+  eq('no clock is running', room.deadline, null);
+
+  // Numbering is derived from picks.length, so the next pick must reuse it.
+  // Unpausing first is the real flow: undo leaves the clock stopped.
+  room.paused = false;
+  room.deadline = Date.now() + 90_000;
+  const next = applyPick(room, 'd2', pickIdFor(room, 'WR'), byId, false);
+  eq('overall numbering stays contiguous', next.overall, 2);
+
+  room.paused = true;
+  room.deadline = null;
+  applyUndo(room);
+  applyUndo(room);
+  throws('refuses when there is nothing left', () => applyUndo(room), /no picks/);
+}
+
+console.log('\nundo re-opens a completed draft');
+{
+  const room = mkRoom(1);
+  room.paused = false;
+  const want = totalPicks(1);
+  let guard = 0;
+  while (room.status === 'active' && guard++ < 50) {
+    room.deadline = Date.now() - 1;
+    if (!runAutopickIfExpired(room, players, byId)) break;
+  }
+  eq('draft finished', room.status, 'complete');
+
+  // A complete draft cannot be paused at all, so undo has to accept it
+  // directly or it would be the one state undo could never reach.
+  const undone = applyUndo(room);
+  eq('back to active', room.status, 'active');
+  eq('one pick shorter', room.picks.length, want - 1);
+  eq('paused, so autopick cannot instantly re-take it', room.paused, true);
+  eq('and no deadline to lapse', room.deadline, null);
+
+  // The freed player must be re-draftable, not still locked out.
+  const stillTaken = room.picks.some((p) => p.playerId === undone.playerId);
+  ok('the undone player is available again', !stillTaken);
+
+  // Autopick must not fire while paused, which is the whole safety argument.
+  room.deadline = Date.now() - 1;
+  eq('no autopick while paused', runAutopickIfExpired(room, players, byId), null);
+}
+
+// ---------- who may administer ----------
+
+console.log('\nnobody owns the lobby');
+{
+  const room = mkRoom(3);
+  room.status = 'lobby';
+  room.commissionerId = null;
+  const d2 = room.drafters[1];
+  ok('any drafter can act in a lobby', canAdminister(room, d2));
+  ok('a non-drafter still cannot', !canAdminister(room, null));
+
+  room.status = 'active';
+  room.commissionerId = 'd1';
+  ok('once running, only the commissioner', !canAdminister(room, d2));
+  ok('the commissioner can', canAdminister(room, room.drafters[0]));
+}
+
+console.log('\nidle commissioner can be replaced');
+{
+  const room = mkRoom(3);
+  const now = Date.now();
+  room.drafters[0].lastSeenAt = now;
+  ok('a present commissioner is not stale', !commissionerIsStale(room, now));
+
+  room.drafters[0].lastSeenAt = now - COMMISSIONER_IDLE_MS - 1000;
+  ok('a silent commissioner is stale', commissionerIsStale(room, now));
+
+  room.commissionerId = 'gone';
+  ok('a vanished commissioner is stale', commissionerIsStale(room, now));
+
+  room.status = 'lobby';
+  ok('a lobby is never stale - it has no commissioner', !commissionerIsStale(room, now));
+}
+
+console.log('\nthe 30-second undo on start');
+{
+  const room = mkRoom(2);
+  const now = Date.now();
+  room.startsAt = now + START_DELAY_SECONDS * 1000;
+  ok('inside the grace, start is reversible', inStartGrace(room, now));
+  ok('after it, it is not', !inStartGrace(room, now + START_DELAY_SECONDS * 1000 + 1));
+
+  // The grace is only meaningful because no pick can exist inside it.
+  throws('and no pick can land during the grace',
+    () => applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false),
+    /starts in/);
+
+  room.status = 'lobby';
+  ok('a lobby is not in a start grace', !inStartGrace(room, now));
+}
+
+// ---------- archives ----------
+
+console.log('\narchive snapshots the players it needs');
+{
+  const room = mkRoom(3);
+  room.test = true;
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+  applyPick(room, 'd2', pickIdFor(room, 'WR'), byId, false);
+
+  const draft = buildArchive(room, byId, '2026 season', 'abc123');
+  eq('label carried through', draft.label, '2026 season');
+  eq('test flag carried through', draft.test, true);
+  eq('every pick kept', draft.picks.length, 2);
+  eq('only drafted players snapshotted', draft.players.length, 2);
+
+  // This is the whole point: next season the live pool is reissued, so an
+  // archive of bare ids would export as a column of blanks.
+  const snapshot = new Map(draft.players.map((p) => [p.id, p]));
+  ok('every pick resolves from the snapshot alone',
+    draft.picks.every((p) => snapshot.has(p.playerId)));
+
+  // A token must never be able to leak out of a past draft.
+  const raw = JSON.stringify(draft);
+  ok('no drafter tokens in the archive', !raw.includes('t1') && !raw.includes('"token"'));
+  eq('drafters kept, sorted by slot', draft.drafters.map((d) => d.slot), [1, 2, 3]);
+
+  const untested = buildArchive(mkRoom(2), byId, 'real', 'def456');
+  eq('a room with no test flag archives as not-test', untested.test, false);
+}
+
+console.log('\narchive survives the pool moving on');
+{
+  // The regression this exists for: getPlayers() returns ESPN FREE AGENTS
+  // only, so a player vanishes from the pool the moment ESPN drafts them.
+  // Archiving off the live pool therefore recovers almost nothing - measured
+  // against a real 27-pick room, it recovered 1 player out of 27.
+  const room = mkRoom(3);
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+  applyPick(room, 'd2', pickIdFor(room, 'WR'), byId, false);
+
+  eq('the snapshot was taken at pick time', Object.keys(room.playerSnapshot ?? {}).length, 2);
+
+  // Everyone drafted has since been taken in the real ESPN league.
+  const emptyPool = new Map<number, Player>();
+  const draft = buildArchive(room, emptyPool, 'last season', 'old001');
+
+  eq('archives every player anyway', draft.players.length, 2);
+  const snapshot = new Map(draft.players.map((p) => [p.id, p]));
+  ok('and every pick still resolves', draft.picks.every((p) => snapshot.has(p.playerId)));
+  ok('with real names, not blanks', draft.players.every((p) => !!p.name && !!p.pos));
+}
+
+console.log('\nthe snapshot never reaches a browser');
+{
+  const room = mkRoom(2);
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+  ok('the room holds it', !!room.playerSnapshot);
+  // Every browser already has the full pool from /api/players, so shipping a
+  // second copy on a 2s poll would cost bandwidth for nothing.
+  ok('but toPublicRoom strips it',
+    !('playerSnapshot' in (toPublicRoom(room) as unknown as Record<string, unknown>)));
 }
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

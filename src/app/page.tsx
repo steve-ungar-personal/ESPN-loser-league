@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Player, PublicRoom } from '@/lib/types';
-import { countRoster, emptyCounts, ROSTER_SIZE } from '@/lib/roster';
+import { countRoster, emptyCounts, ROSTER_SIZE, COMMISSIONER_IDLE_MS } from '@/lib/roster';
 import JoinScreen from '@/components/JoinScreen';
 import Lobby from '@/components/Lobby';
 import RosterPanel from '@/components/RosterPanel';
@@ -10,11 +10,17 @@ import TeamsPanel from '@/components/TeamsPanel';
 import PlayerTable from '@/components/PlayerTable';
 
 const IDENTITY_KEY = 'jpll-identity-v1';
+/** A watcher holds no token and is never written to the room - no seat, no
+    phantom picks - so the choice lives here rather than on the server. */
+const WATCH_KEY = 'jpll-watch-v1';
 const POLL_MS = 2000;
 /** Lobby and finished drafts do not need a 2s heartbeat. */
 const IDLE_POLL_MS = 10000;
+/** A backgrounded tab during a live draft. Slow, but not stopped. */
+const HIDDEN_POLL_MS = 10000;
 /** How often the lobby re-pulls the ESPN pool while waiting to start. */
 const POOL_REFRESH_MS = 5 * 60 * 1000;
+const BASE_TITLE = 'Juan Pena Memorial Loser League';
 
 type Identity = { token: string; id: string; name: string; slot: number };
 
@@ -27,8 +33,17 @@ function loadIdentity(): Identity | null {
   }
 }
 
+function loadWatch(): string | null {
+  try {
+    return localStorage.getItem(WATCH_KEY);
+  } catch {
+    return null;
+  }
+}
+
 export default function Page() {
   const [identity, setIdentity] = useState<Identity | null>(null);
+  const [watch, setWatch] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [players, setPlayers] = useState<Player[]>([]);
   const [room, setRoom] = useState<PublicRoom | null>(null);
@@ -37,12 +52,14 @@ export default function Page() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const [poolBusy, setPoolBusy] = useState(false);
+  const [hidden, setHidden] = useState(false);
 
   // Server clock minus browser clock, so the countdown can't be gamed or drift.
   const skew = useRef(0);
 
   useEffect(() => {
     setIdentity(loadIdentity());
+    setWatch(loadWatch());
     setReady(true);
   }, []);
 
@@ -82,9 +99,6 @@ export default function Page() {
     }
   }, [identity]);
 
-  // Poll fast only while a draft is actually live, slowly in the lobby or
-  // once it is done, and not at all while the tab is hidden. A forgotten open
-  // tab polling every 2s costs far more over a month than the draft itself.
   const roomStatus = room?.status ?? 'lobby';
 
   // The ESPN draft may finish while people sit in the lobby. Re-pull the pool
@@ -97,27 +111,35 @@ export default function Page() {
     }, POOL_REFRESH_MS);
     return () => clearInterval(t);
   }, [roomStatus, loadPlayers]);
-  useEffect(() => {
-    // Every roster is full - the state can no longer change on its own, so
-    // stop entirely rather than heartbeating at a finished draft forever.
-    if (roomStatus === 'complete') return;
 
-    const period = roomStatus === 'active' ? POLL_MS : IDLE_POLL_MS;
-    const tick = () => {
-      if (!document.hidden) refresh();
-    };
-    tick();
-    const timer = setInterval(tick, period);
-    // Coming back to the tab should feel instant, not wait for the next tick.
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [refresh, roomStatus]);
+  useEffect(() => {
+    const on = () => setHidden(document.hidden);
+    on();
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+
+  // Poll fast while a draft is live, slowly in the lobby, and not at all once
+  // it is done - the state can no longer change on its own.
+  //
+  // A HIDDEN tab keeps a slow heartbeat, but only during a live draft. It used
+  // to stop entirely, which meant the drafter who switched apps to read a text
+  // got no clock, no state and no notice - and was then auto-drafted. In the
+  // lobby a hidden tab still stops: there is nothing to miss.
+  useEffect(() => {
+    if (roomStatus === 'complete') return;
+    if (hidden && roomStatus !== 'active') return;
+
+    const period = hidden
+      ? HIDDEN_POLL_MS
+      : roomStatus === 'active'
+        ? POLL_MS
+        : IDLE_POLL_MS;
+
+    refresh();
+    const timer = setInterval(refresh, period);
+    return () => clearInterval(timer);
+  }, [refresh, roomStatus, hidden]);
 
   // Drives the visible countdown once per second.
   useEffect(() => {
@@ -137,14 +159,22 @@ export default function Page() {
     [players, takenIds]
   );
 
+  // Whose team is on screen. A watcher mirrors somebody else's view, so every
+  // panel keys off this rather than off the identity directly.
+  const viewId = identity?.id ?? watch;
+  const viewDrafter = useMemo(
+    () => room?.drafters.find((d) => d.id === viewId) ?? null,
+    [room, viewId]
+  );
+
   const myPicks = useMemo(
-    () => (room && identity ? room.picks.filter((p) => p.drafterId === identity.id) : []),
-    [room, identity]
+    () => (room && viewId ? room.picks.filter((p) => p.drafterId === viewId) : []),
+    [room, viewId]
   );
 
   const myCounts = useMemo(
-    () => (room && identity ? countRoster(room.picks, identity.id, byId) : emptyCounts()),
-    [room, identity, byId]
+    () => (room && viewId ? countRoster(room.picks, viewId, byId) : emptyCounts()),
+    [room, viewId, byId]
   );
 
   const secondsLeft = useMemo(() => {
@@ -163,9 +193,39 @@ export default function Page() {
   const counting = startingIn > 0;
 
   const onTheClock =
-    !!room && !!identity && room.status === 'active' && room.onClockDrafterId === identity.id;
+    !!room && !!viewId && room.status === 'active' && room.onClockDrafterId === viewId;
   // Nobody drafts while paused, or during the opening grace period.
   const isMyTurn = onTheClock && !room?.paused && !counting;
+  // A watcher mirroring the drafter on the clock must never get a live Draft
+  // button: isMyTurn alone is not enough, since it is true for them too.
+  const canDraft = !!identity && isMyTurn;
+
+  // Turn alerts. The title change is the part that has to carry this: hidden
+  // tabs are exactly the case it exists for, and notification permission is
+  // often denied (and on iOS needs the site installed to the home screen).
+  const wasMyTurn = useRef(false);
+  useEffect(() => {
+    if (!canDraft) {
+      wasMyTurn.current = false;
+      document.title = BASE_TITLE;
+      return;
+    }
+    document.title = '⏰ YOUR PICK';
+    if (wasMyTurn.current) return; // fire once per turn, on the edge
+    wasMyTurn.current = true;
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('You are on the clock', {
+          body: 'Juan Pena Memorial Loser League',
+          tag: 'jpll-turn',
+        });
+      }
+    } catch {
+      // Notifications are a nicety; never let one break the draft board.
+    }
+  }, [canDraft]);
+
+  useEffect(() => () => { document.title = BASE_TITLE; }, []);
 
   // Clock box colour: plain when it is not your pick or the draft has not
   // started ticking, then green -> yellow -> red as your own clock runs down.
@@ -190,6 +250,18 @@ export default function Page() {
     return data;
   }
 
+  /** Wraps the busy flag and error reporting every admin action needs. */
+  async function act(fn: () => Promise<unknown>) {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function join(name: string, slot: number) {
     setBusy(true);
     try {
@@ -201,6 +273,8 @@ export default function Page() {
         slot: data.me.slot,
       };
       localStorage.setItem(IDENTITY_KEY, JSON.stringify(next));
+      localStorage.removeItem(WATCH_KEY);
+      setWatch(null);
       setIdentity(next);
       setRoom(data.room);
     } catch (e) {
@@ -210,18 +284,35 @@ export default function Page() {
     }
   }
 
-  async function start(pickSeconds: number) {
-    if (!identity) return;
-    setBusy(true);
+  function startWatching(drafterId: string) {
     try {
-      const data = await post('/api/start', { token: identity.token, pickSeconds });
-      setRoom(data.room);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+      localStorage.setItem(WATCH_KEY, drafterId);
+    } catch {
+      // Private mode: watching still works for this tab, just not next time.
     }
+    setWatch(drafterId);
+    setError(null);
   }
+
+  function stopWatching() {
+    try {
+      localStorage.removeItem(WATCH_KEY);
+    } catch {
+      // Nothing to clean up if storage is unavailable.
+    }
+    setWatch(null);
+  }
+
+  const start = (pickSeconds: number, testMode: boolean) =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/start', {
+        token: identity.token,
+        pickSeconds,
+        testMode,
+      });
+      setRoom(data.room);
+    });
 
   async function draft(playerId: number) {
     if (!identity) return;
@@ -237,18 +328,57 @@ export default function Page() {
     }
   }
 
-  async function togglePause(next: boolean) {
-    if (!identity) return;
-    setBusy(true);
-    try {
+  const togglePause = (next: boolean) =>
+    act(async () => {
+      if (!identity) return;
       const data = await post('/api/pause', { token: identity.token, paused: next });
       setRoom(data.room);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
+
+  const undo = () =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/undo', { token: identity.token });
+      setRoom(data.room);
+    });
+
+  const unstart = () =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/unstart', { token: identity.token });
+      setRoom(data.room);
+    });
+
+  const takeOver = () =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/commissioner', { token: identity.token, claim: true });
+      setRoom(data.room);
+    });
+
+  const makeCommissioner = (drafterId: string) =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/commissioner', { token: identity.token, drafterId });
+      setRoom(data.room);
+    });
+
+  const kick = (drafterId: string) =>
+    act(async () => {
+      if (!identity) return;
+      const data = await post('/api/leave', { token: identity.token, drafterId });
+      setRoom(data.room);
+    });
+
+  const saveResults = () =>
+    act(async () => {
+      if (!identity) return;
+      const label = prompt('Name these results', `${new Date().getFullYear()} season`);
+      if (label === null) return;
+      await post('/api/drafts', { token: identity.token, label });
+      setError(null);
+      alert('Saved. Find it under "Saved drafts".');
+    });
 
   async function reset(clearDrafters: boolean) {
     if (!identity) return;
@@ -268,20 +398,41 @@ export default function Page() {
     }
   }
 
-  function leave() {
+  /** Actually leaves now: the seat is released, not just forgotten locally. */
+  async function leave() {
+    if (identity) {
+      try {
+        await post('/api/leave', { token: identity.token });
+      } catch (e) {
+        // A seat that could not be released is worth saying so - otherwise
+        // rejoining under the same name fails with no explanation.
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
     localStorage.removeItem(IDENTITY_KEY);
     setIdentity(null);
+    refresh();
   }
 
   if (!ready) return <div className="wrap"><p className="note">Loading…</p></div>;
 
   // The room forgot us (reset with drafters cleared, or a stale browser).
   const known = !!identity && !!room && room.drafters.some((d) => d.id === identity.id);
+  // A watcher bypasses the join screen entirely - but falls back to it if the
+  // drafter they were bound to is gone, rather than crashing on a missing id.
+  const watching = !identity && !!watch && !!room && room.drafters.some((d) => d.id === watch);
 
-  if (!identity || (room && !known)) {
+  if (!watching && (!identity || (room && !known))) {
     return (
       <div className="wrap">
-        <JoinScreen room={room} onJoin={join} busy={busy} error={error} />
+        <JoinScreen
+          room={room}
+          onJoin={join}
+          onWatch={startWatching}
+          busy={busy}
+          error={error}
+        />
       </div>
     );
   }
@@ -293,8 +444,9 @@ export default function Page() {
       <div className="wrap">
         <Lobby
           room={room}
-          meId={identity.id}
+          meId={identity?.id ?? null}
           onStart={start}
+          onKick={kick}
           busy={busy}
           error={error}
           poolCount={players.length}
@@ -302,23 +454,48 @@ export default function Page() {
           onRefreshPool={() => loadPlayers(true)}
         />
         <p className="note" style={{ textAlign: 'center' }}>
-          <button className="sm" onClick={leave}>Leave / change name</button>
+          {identity ? (
+            <button className="sm" onClick={leave}>Leave / change name</button>
+          ) : (
+            <button className="sm" onClick={stopWatching}>Stop watching</button>
+          )}{' '}
+          <a className="dl" href="/drafts">Saved drafts</a>
         </p>
       </div>
     );
   }
 
   const onClock = room.drafters.find((d) => d.id === room.onClockDrafterId);
-  const isCommish = room.commissionerId === identity.id;
+  const isCommish = !!identity && room.commissionerId === identity.id;
   const done = room.status === 'complete';
+  const boss = room.drafters.find((d) => d.id === room.commissionerId);
+  // Same rule the server applies, so the button only shows when it would work.
+  const bossStale =
+    !!identity &&
+    !isCommish &&
+    (!boss || room.serverNow - (boss.lastSeenAt ?? 0) > COMMISSIONER_IDLE_MS);
+  const inGrace = counting && !!identity;
 
   return (
     <div className="wrap stack">
       <div className="topbar">
         <div className="brand">
-          <h1>Juan Pena Memorial Loser League</h1>
+          <h1>
+            Juan Pena Memorial Loser League
+            {room.test && <span className="testtag">TEST DRAFT</span>}
+          </h1>
           <p className="note" style={{ margin: 0 }}>
-            {identity.name} · pick #{identity.slot} · {available.length} available
+            {watching ? (
+              <>
+                Watching <strong>{viewDrafter?.name ?? '—'}</strong> · pick #
+                {viewDrafter?.slot ?? '—'}
+              </>
+            ) : (
+              <>
+                {identity?.name} · pick #{identity?.slot}
+              </>
+            )}{' '}
+            · {available.length} available
           </p>
         </div>
 
@@ -337,7 +514,7 @@ export default function Page() {
                     ? `Paused — ${onClock?.name ?? '—'} is on the clock`
                     : counting
                       ? `Get ready — ${onClock?.name ?? '—'} picks first`
-                      : isMyTurn
+                      : canDraft
                         ? 'You are on the clock'
                         : `On the clock: ${onClock?.name ?? '—'}`}
                 </strong>
@@ -365,26 +542,82 @@ export default function Page() {
           )}
         </div>
 
-        {isCommish && (
-          <div className="row adminrow">
-            {room.status === 'active' && (
-              <button
-                className={room.paused ? 'sm primary' : 'sm'}
-                disabled={busy}
-                onClick={() => togglePause(!room.paused)}
-              >
-                {room.paused ? '▶ Unpause' : '❚❚ Pause'}
-              </button>
-            )}
-            {!done && (
-              <button className="sm danger" onClick={() => reset(false)}>Reset picks</button>
-            )}
-            <button className="sm danger" onClick={() => reset(true)}>Reset all</button>
-          </div>
-        )}
+        <div className="row adminrow">
+          {/* The 30-second undo on Start, open to any drafter: inside the
+              grace the draft is live but provably has no picks. */}
+          {inGrace && (
+            <button className="sm" disabled={busy} onClick={unstart}>
+              ↩ Not yet — back to lobby
+            </button>
+          )}
+          {bossStale && (
+            <button className="sm primary" disabled={busy} onClick={takeOver}>
+              Take over as commissioner
+            </button>
+          )}
+          {isCommish && (
+            <>
+              {room.status === 'active' && (
+                <button
+                  className={room.paused ? 'sm primary' : 'sm'}
+                  disabled={busy}
+                  onClick={() => togglePause(!room.paused)}
+                >
+                  {room.paused ? '▶ Unpause' : '❚❚ Pause'}
+                </button>
+              )}
+              {(room.paused || done) && room.picks.length > 0 && (
+                <button className="sm" disabled={busy} onClick={undo}>
+                  ↶ Undo {lastPickLabel(room, byId)}
+                </button>
+              )}
+              {done && (
+                <button className="sm" disabled={busy} onClick={saveResults}>
+                  ⬇ Save results
+                </button>
+              )}
+              {!done && (
+                <button className="sm danger" onClick={() => reset(false)}>Reset picks</button>
+              )}
+              <button className="sm danger" onClick={() => reset(true)}>Reset all</button>
+            </>
+          )}
+          {watching && (
+            <button className="sm" onClick={stopWatching}>Stop watching</button>
+          )}
+        </div>
       </div>
 
       {error && <div className="err">{error}</div>}
+
+      {room.paused && isCommish && room.picks.length > 0 && (
+        <p className="note" style={{ margin: 0 }}>
+          Undo removes one pick per press, and the clock stays stopped until you
+          unpause.
+        </p>
+      )}
+
+      {/* Handing the role over deliberately. Only meaningful once the draft is
+          running: in the lobby nobody holds it and everyone has every button. */}
+      {isCommish && room.drafters.filter((d) => !d.bot && d.id !== identity?.id).length > 0 && (
+        <details>
+          <summary className="note">You are the commissioner — hand it over</summary>
+          <div className="row" style={{ marginTop: 8 }}>
+            {room.drafters
+              .filter((d) => !d.bot && d.id !== identity?.id)
+              .map((d) => (
+                <button
+                  key={d.id}
+                  className="sm"
+                  disabled={busy}
+                  onClick={() => makeCommissioner(d.id)}
+                >
+                  Make {d.name} commissioner
+                </button>
+              ))}
+          </div>
+        </details>
+      )}
 
       {/* Everyone gets the downloads, not just the commissioner. */}
       {done && (
@@ -403,6 +636,7 @@ export default function Page() {
             <a className="dl" href="/api/export?format=json" target="_blank" rel="noreferrer">
               View JSON
             </a>
+            <a className="dl" href="/drafts">Saved drafts</a>
           </div>
         </div>
       )}
@@ -410,13 +644,19 @@ export default function Page() {
       <div className="board">
         <div className="stack sidebar">
           <div className="sidecols">
-            <RosterPanel title="Your roster" picks={myPicks} byId={byId} counts={myCounts} />
+            <RosterPanel
+              title={watching ? `${viewDrafter?.name ?? 'Team'}'s roster` : 'Your roster'}
+              picks={myPicks}
+              byId={byId}
+              counts={myCounts}
+            />
             <TeamsPanel
               drafters={room.drafters}
               picks={room.picks}
               byId={byId}
               onClockDrafterId={room.onClockDrafterId}
-              meId={identity.id}
+              meId={viewId}
+              commissionerId={room.commissionerId}
             />
           </div>
 
@@ -435,6 +675,7 @@ export default function Page() {
                         <span className="pickno">{p.round}.{String(p.slot).padStart(2, '0')}</span>{' '}
                         {pl ? <span className={`pos ${pl.pos}`}>{pl.pos}</span> : null}{' '}
                         {pl?.name ?? `#${p.playerId}`}
+                        {pl?.proTeam && <span className="note"> {pl.proTeam}</span>}
                         {p.auto && <span className="note"> · auto</span>}
                       </span>
                       <span className="note">{who?.name ?? '—'}</span>
@@ -449,11 +690,21 @@ export default function Page() {
         <PlayerTable
           players={available}
           counts={myCounts}
-          isMyTurn={isMyTurn && !done}
+          isMyTurn={canDraft && !done}
           onDraft={draft}
           busyId={busyId}
         />
       </div>
     </div>
   );
+}
+
+/** Labels the Undo button with what it will actually remove. */
+function lastPickLabel(room: PublicRoom, byId: Map<number, Player>): string {
+  const p = room.picks[room.picks.length - 1];
+  if (!p) return '';
+  const pl = byId.get(p.playerId);
+  const who = room.drafters.find((d) => d.id === p.drafterId);
+  return `${p.round}.${String(p.slot).padStart(2, '0')} ${pl?.name ?? `#${p.playerId}`}` +
+    (who ? ` (${who.name})` : '');
 }

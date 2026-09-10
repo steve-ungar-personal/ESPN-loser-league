@@ -22,6 +22,17 @@ export interface Drafter {
   slot: number;
   token: string;
   joinedAt: number;
+  /**
+   * Robot drafter, created only by test mode. Display and cleanup read this;
+   * no pick path does. A robot is simply a drafter nobody clicks for, so the
+   * ordinary autopick fills its roster when the ordinary clock lapses.
+   */
+  bot?: true;
+  /**
+   * Stamped on every /api/state poll. Drives the idle-commissioner takeover,
+   * and costs nothing: that poll already runs an unconditional store.update().
+   */
+  lastSeenAt?: number;
 }
 
 export interface Pick {
@@ -53,6 +64,24 @@ export interface Room {
   picks: Pick[];
   createdAt: number;
   startedAt: number | null;
+  /**
+   * Set server-side by a test-mode start, never by a client. Archives inherit
+   * it, and it is the only thing that makes a saved draft deletable.
+   */
+  test?: boolean;
+  /**
+   * Every player as they were WHEN DRAFTED, keyed by id.
+   *
+   * This has to be captured at pick time, not at archive time. getPlayers()
+   * returns only ESPN free agents, so a player drops out of the pool the
+   * moment ESPN drafts them - and an archive written days later can then
+   * resolve almost nothing. Measured against a real room: archiving a 27-pick
+   * draft after the fact recovered 1 player out of 27.
+   *
+   * Stripped by toPublicRoom, so it never reaches a browser and the 2s poll
+   * response does not grow at all.
+   */
+  playerSnapshot?: Record<string, Player>;
 }
 
 export function emptyRoom(): Room {
@@ -73,7 +102,7 @@ export function emptyRoom(): Room {
 /** Drafter with the private token stripped — safe to send to any browser. */
 export type PublicDrafter = Omit<Drafter, 'token'>;
 
-export interface PublicRoom extends Omit<Room, 'drafters'> {
+export interface PublicRoom extends Omit<Room, 'drafters' | 'playerSnapshot'> {
   drafters: PublicDrafter[];
   onClockSlot: number | null;
   onClockDrafterId: string | null;
@@ -81,4 +110,34 @@ export interface PublicRoom extends Omit<Room, 'drafters'> {
   currentPickInRound: number;
   totalPicks: number;
   serverNow: number;
+}
+
+/**
+ * A finished draft, frozen. The player rows are snapshotted deliberately:
+ * exports resolve picks through the LIVE ESPN pool, so next season those ids
+ * mean something else or nothing, and an archive of bare ids reads back as a
+ * list of blanks. Only drafted players are kept - at most drafters * 7 rows.
+ */
+export interface ArchivedDraft {
+  id: string;
+  label: string;
+  /** When it was archived, not when it was drafted. */
+  at: number;
+  test: boolean;
+  status: RoomStatus;
+  pickSeconds: number;
+  startedAt: number | null;
+  drafters: PublicDrafter[];
+  picks: Pick[];
+  players: Player[];
+}
+
+/** The index row. Small on purpose - the list page must never load drafts. */
+export interface ArchiveSummary {
+  id: string;
+  label: string;
+  at: number;
+  test: boolean;
+  drafters: number;
+  picks: number;
 }

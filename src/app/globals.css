@@ -365,3 +365,39 @@ label.msort { display: none; }
                         box-shadow: 0 0 0 1px var(--accent-dim); }
 
 .poolrow { gap: 10px; }
+
+/* Commissioner marker. Deliberately recolours the slot number that is already
+   in the row rather than adding a badge, so "all teams" costs no extra width -
+   it has to stay readable at 12 teams on a phone. */
+.tslot.boss {
+  color: var(--warn);
+  font-weight: 800;
+}
+.legend .tslot.boss { display: inline; width: auto; }
+
+/* Test drafts must never be mistaken for the real thing. */
+.testtag {
+  display: inline-block; vertical-align: middle;
+  margin-left: 8px; padding: 2px 7px;
+  font-size: 10px; font-weight: 800; letter-spacing: 0.8px;
+  color: #2d2100; background: var(--warn);
+  border-radius: 4px;
+}
+
+/* ---------- saved drafts ---------- */
+
+ul.drafts { list-style: none; margin: 0; padding: 0;
+            display: flex; flex-direction: column; gap: 8px; }
+li.draftrow {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 11px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel-2);
+}
+li.draftrow .dmeta { flex: 1 1 220px; min-width: 0; }
+li.draftrow .dname { font-weight: 650; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  li.draftrow { align-items: stretch; }
+  li.draftrow .row { flex: 1 1 100%; }
+  li.draftrow .row a.dl { flex: 1 1 auto; text-align: center; }
+}

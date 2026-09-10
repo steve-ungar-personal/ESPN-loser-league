@@ -63,6 +63,20 @@ class FakeRedis implements RedisLike {
     return 1;
   }
 
+  // Archive plumbing. No CAS involved, so these are plain map access.
+  async get(key: string): Promise<unknown> {
+    return this.data.has(key) ? this.data.get(key)! : null;
+  }
+  async set(key: string, value: string): Promise<unknown> {
+    this.data.set(key, value);
+    return 'OK';
+  }
+  async del(...keys: string[]): Promise<unknown> {
+    let n = 0;
+    for (const k of keys) if (this.data.delete(k)) n++;
+    return n;
+  }
+
   /** Write directly, simulating another instance that already committed. */
   forceWrite(room: Room) {
     const v = Number(this.data.get('jpll:ver') ?? '0') + 1;

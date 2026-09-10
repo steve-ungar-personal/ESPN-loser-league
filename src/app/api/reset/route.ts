@@ -1,8 +1,21 @@
+import { randomUUID } from 'crypto';
 import { getStore } from '@/lib/store';
-import { toPublicRoom, drafterByToken, DraftError } from '@/lib/draft';
+import {
+  toPublicRoom, drafterByToken, requireAdmin, buildArchive, DraftError,
+} from '@/lib/draft';
+import { getPlayers } from '@/lib/espn';
 import { json, fail, body } from '@/lib/api';
+import type { Player } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+/** "2026-09-09 7:12pm" is more use in a list than a bare id. */
+function autoLabel(d = new Date()): string {
+  return d.toLocaleString('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit',
+  });
+}
 
 export async function POST(req: Request) {
   try {
@@ -12,12 +25,41 @@ export async function POST(req: Request) {
     }>(req);
     const store = await getStore();
 
+    // Archive BEFORE clearing, and outside store.update(). Reset is the
+    // emergency button: if the archive write fails it must still reset, so a
+    // failure here logs rather than throws.
+    const before = await store.read();
+    requireAdmin(before, drafterByToken(before, token ?? null), 'reset the draft');
+
+    if (before.picks.length > 0) {
+      try {
+        // The pick-time snapshot is what actually carries the players, so a
+        // dead ESPN call must not stop the archive - the live pool only ever
+        // fills in for rooms drafted before that snapshot existed.
+        let players: Player[] = [];
+        try {
+          players = await getPlayers();
+        } catch (err) {
+          console.error('[reset] player pool unavailable, using the snapshot:', err);
+        }
+        // Names must be captured now: clearDrafters is about to wipe them,
+        // and an archive of picks attributed to nameless ids is worthless.
+        await store.archive(
+          buildArchive(
+            before,
+            new Map(players.map((p) => [p.id, p])),
+            autoLabel(),
+            randomUUID().slice(0, 8)
+          )
+        );
+      } catch (err) {
+        console.error('[reset] archive failed, resetting anyway:', err);
+      }
+    }
+
     const { room } = await store.update((r) => {
       const me = drafterByToken(r, token ?? null);
-      if (!me) throw new DraftError('Unknown drafter.', 403);
-      if (r.commissionerId !== me.id) {
-        throw new DraftError('Only the commissioner can reset the draft.', 403);
-      }
+      requireAdmin(r, me, 'reset the draft');
 
       r.picks = [];
       r.status = 'lobby';
@@ -25,10 +67,12 @@ export async function POST(req: Request) {
       r.startsAt = null;
       r.deadline = null;
       r.startedAt = null;
-      if (clearDrafters) {
-        r.drafters = [];
-        r.commissionerId = null;
-      }
+      r.commissionerId = null;
+
+      // Robots belong to the test draft that created them. Leaving them here
+      // would strand a lobby holding three drafters nobody can remove.
+      r.drafters = clearDrafters ? [] : r.drafters.filter((d) => !d.bot);
+      r.test = false;
       return null;
     });
 

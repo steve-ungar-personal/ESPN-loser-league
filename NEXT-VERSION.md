@@ -3,6 +3,24 @@
 Nothing here was changed before the 2026-09-03 draft, deliberately. These are
 notes for afterwards.
 
+> **Status: all of items 1-9 are now built.** The notes are kept because the
+> reasoning — especially each "watch out for" — is why the code looks the way
+> it does. Read them as the design record, not as a to-do list.
+>
+> **One thing changed during the build, and it matters.** Item 6 says archives
+> must snapshot the resolved player rows rather than bare ids. That is right,
+> but the snapshot cannot be taken *at archive time*, which is what the sketch
+> implies. `getPlayers()` returns ESPN **free agents only**, so a player leaves
+> the pool the moment ESPN drafts them — and an archive written any later can
+> no longer resolve them. Measured on a real room: archiving a finished 27-pick
+> draft after the fact recovered **1 player out of 27**, and its rosters CSV
+> exported as a grid of blanks.
+>
+> So the snapshot is taken **at pick time**, in `applyPick`, into
+> `room.playerSnapshot` — the one moment the player is guaranteed present.
+> `toPublicRoom` strips it, so the 2s poll payload does not grow at all; only
+> the stored room does. `src/lib/draft.test.ts` pins both halves.
+
 ## 1. Better admin control — in the app, not in config
 
 **The problem.** The commissioner is whoever joins the room first

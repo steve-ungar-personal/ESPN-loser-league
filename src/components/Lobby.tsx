@@ -1,14 +1,16 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PublicRoom } from '@/lib/types';
-import { ROSTER_SIZE, MIN_PICK_SECONDS, MAX_PICK_SECONDS } from '@/lib/roster';
+import { ROSTER_SIZE, MIN_PICK_SECONDS, MAX_PICK_SECONDS, BOT_COUNT } from '@/lib/roster';
 
 export default function Lobby({
-  room, meId, onStart, busy, error, poolCount, poolBusy, onRefreshPool,
+  room, meId, onStart, onKick,
+  busy, error, poolCount, poolBusy, onRefreshPool,
 }: {
   room: PublicRoom;
   meId: string | null;
-  onStart: (pickSeconds: number) => void;
+  onStart: (pickSeconds: number, testMode: boolean) => void;
+  onKick: (drafterId: string) => void;
   busy: boolean;
   error: string | null;
   poolCount: number;
@@ -16,8 +18,32 @@ export default function Lobby({
   onRefreshPool: () => void;
 }) {
   const [secs, setSecs] = useState(room.pickSeconds);
-  const isCommish = meId !== null && room.commissionerId === meId;
-  const enough = room.drafters.length >= 2;
+  const [testMode, setTestMode] = useState(false);
+  const [alerts, setAlerts] = useState<string>('default');
+
+  useEffect(() => {
+    try {
+      if ('Notification' in window) setAlerts(Notification.permission);
+    } catch {
+      setAlerts('unsupported');
+    }
+  }, []);
+
+  // Nobody owns a lobby. Every action here is open to every drafter, because
+  // there is nothing to destroy and gating an empty room is exactly what left
+  // a real draft unstartable on 2026-09-02. Start is what assigns the role.
+  const canAct = meId !== null;
+  const solo = room.drafters.length === 1;
+  const enough = room.drafters.length >= 2 || (solo && testMode);
+
+  async function askAlerts() {
+    try {
+      const res = await Notification.requestPermission();
+      setAlerts(res);
+    } catch {
+      setAlerts('unsupported');
+    }
+  }
 
   return (
     <div className="panel stack" style={{ maxWidth: 520, margin: '48px auto' }}>
@@ -33,9 +59,22 @@ export default function Lobby({
             <span>
               {d.name}
               {d.id === meId && <span className="note"> — you</span>}
-              {d.id === room.commissionerId && <span className="note"> · commissioner</span>}
             </span>
-            <span className="pickno">#{d.slot}</span>
+            <span className="row" style={{ gap: 6 }}>
+              {canAct && d.id !== meId && (
+                <button
+                  className="sm danger"
+                  disabled={busy}
+                  title={`Remove ${d.name} from the lobby`}
+                  onClick={() => {
+                    if (confirm(`Remove ${d.name} from the lobby?`)) onKick(d.id);
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+              <span className="pickno">#{d.slot}</span>
+            </span>
           </li>
         ))}
       </ul>
@@ -55,7 +94,7 @@ export default function Lobby({
 
       {error && <div className="err">{error}</div>}
 
-      {isCommish ? (
+      {canAct ? (
         <>
           <label className="field">
             Seconds per pick — {MIN_PICK_SECONDS}–{MAX_PICK_SECONDS} (autopick takes over at zero)
@@ -64,13 +103,61 @@ export default function Lobby({
               onChange={(e) => setSecs(Number(e.target.value))}
             />
           </label>
-          <button className="primary" disabled={busy || !enough} onClick={() => onStart(secs)}>
-            {enough ? 'Start draft' : 'Need at least 2 drafters'}
+
+          {/* Test mode is offered only at exactly one drafter, and the server
+              checks the same thing - a real draft night where one person has
+              joined so far must still say "need 2", never quietly add robots. */}
+          {solo && (
+            <>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={testMode}
+                  onChange={(e) => setTestMode(e.target.checked)}
+                />
+                Test draft — add {BOT_COUNT} robots and try it solo
+              </label>
+              {testMode && (
+                <p className="note" style={{ margin: 0 }}>
+                  Robots pick when the ordinary clock runs out, so the timer
+                  above sets the pace for everyone — including you. Around
+                  15–20s is quick without being unusable. Results are tagged
+                  TEST and can be deleted later.
+                </p>
+              )}
+            </>
+          )}
+
+          <button
+            className="primary"
+            disabled={busy || !enough}
+            onClick={() => onStart(secs, testMode && solo)}
+          >
+            {enough
+              ? testMode && solo ? 'Start test draft' : 'Start draft'
+              : 'Need at least 2 drafters'}
           </button>
+          <p className="note" style={{ margin: 0 }}>
+            Anyone here can start or reset — whoever presses Start runs the
+            draft, and for 30 seconds afterwards anyone can put it back.
+          </p>
+
+          {alerts === 'default' && (
+            <button className="sm" onClick={askAlerts}>
+              🔔 Alert me when it is my turn
+            </button>
+          )}
+          {alerts === 'denied' && (
+            <p className="note" style={{ margin: 0 }}>
+              Turn alerts are blocked in this browser — the tab title still
+              changes to ⏰ YOUR PICK when you are on the clock.
+            </p>
+          )}
         </>
       ) : (
-        <p className="note">Waiting for the commissioner to start the draft.</p>
+        <p className="note">Watching the lobby. Join to take a seat.</p>
       )}
+
     </div>
   );
 }

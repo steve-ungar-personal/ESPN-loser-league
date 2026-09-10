@@ -1,4 +1,4 @@
-import { emptyRoom, type Room } from '../types';
+import { emptyRoom, type Room, type ArchivedDraft, type ArchiveSummary } from '../types';
 import type { DraftStore } from './index';
 
 /**
@@ -16,6 +16,10 @@ import type { DraftStore } from './index';
 const ROOM_KEY = 'jpll:room';
 const VER_KEY = 'jpll:ver';
 const MAX_ATTEMPTS = 8;
+
+/** Archives: one key per draft, plus a summary index read by the list page. */
+const INDEX_KEY = 'jpll:drafts';
+const draftKey = (id: string) => `jpll:draft:${id}`;
 
 /**
  * Compare-and-set. Deliberately compares a plain string version rather than
@@ -37,6 +41,9 @@ return 0
 export interface RedisLike {
   mget(...keys: string[]): Promise<unknown[]>;
   eval(script: string, keys: string[], args: (string | number)[]): Promise<unknown>;
+  get(key: string): Promise<unknown>;
+  set(key: string, value: string): Promise<unknown>;
+  del(...keys: string[]): Promise<unknown>;
 }
 
 export class ConcurrencyError extends Error {
@@ -65,6 +72,20 @@ function asRoom(raw: unknown): Room | null {
 function asVersion(raw: unknown): string {
   if (raw === null || raw === undefined) return '0';
   return String(raw);
+}
+
+/** Same tolerance as asRoom: Upstash may hand back parsed JSON or a string. */
+function asJson<T>(raw: unknown): T | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === 'object') return raw as T;
+  return null;
 }
 
 export class RedisStore implements DraftStore {
@@ -115,6 +136,48 @@ export class RedisStore implements DraftStore {
       // Someone else wrote first; loop and rebuild against their state.
     }
     throw new ConcurrencyError();
+  }
+
+  // ---------- archives ----------
+  //
+  // No CAS here. Archiving happens once a draft, from one browser, and the
+  // index is a whole-array rewrite; the concurrency the room needs would cost
+  // more than it protects. Two archives written in the same second could lose
+  // an index row - the draft document itself would survive either way.
+
+  private async loadIndex(): Promise<ArchiveSummary[]> {
+    return asJson<ArchiveSummary[]>(await this.redis.get(INDEX_KEY)) ?? [];
+  }
+
+  async archive(draft: ArchivedDraft): Promise<void> {
+    await this.redis.set(draftKey(draft.id), JSON.stringify(draft));
+    const rows = (await this.loadIndex()).filter((r) => r.id !== draft.id);
+    rows.push({
+      id: draft.id,
+      label: draft.label,
+      at: draft.at,
+      test: draft.test,
+      drafters: draft.drafters.length,
+      picks: draft.picks.length,
+    });
+    await this.redis.set(INDEX_KEY, JSON.stringify(rows));
+  }
+
+  async listArchives(): Promise<ArchiveSummary[]> {
+    return (await this.loadIndex()).sort((a, b) => b.at - a.at);
+  }
+
+  async readArchive(id: string): Promise<ArchivedDraft | null> {
+    return asJson<ArchivedDraft>(await this.redis.get(draftKey(id)));
+  }
+
+  async deleteArchive(id: string): Promise<void> {
+    // Index first: a failure after this leaves an orphaned, unreferenced key,
+    // which is invisible and harmless. The other order leaves a list row
+    // pointing at a draft that is no longer there.
+    const rows = (await this.loadIndex()).filter((r) => r.id !== id);
+    await this.redis.set(INDEX_KEY, JSON.stringify(rows));
+    await this.redis.del(draftKey(id));
   }
 }
 

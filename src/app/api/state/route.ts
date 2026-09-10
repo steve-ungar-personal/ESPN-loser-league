@@ -14,7 +14,14 @@ export async function GET(req: Request) {
     // someone who closed their laptop. The store lock keeps it single-shot.
     const players = await getPlayers();
     const byId = new Map(players.map((p) => [p.id, p]));
-    const { room } = await store.update((r) => runAutopickIfExpired(r, players, byId));
+    const { room } = await store.update((r) => {
+      // Presence is free here: this update() runs on every poll regardless,
+      // so a lastSeenAt stamp costs no extra round trip and no extra CAS
+      // contention. It is what the idle-commissioner takeover reads.
+      const me = drafterByToken(r, token);
+      if (me) me.lastSeenAt = Date.now();
+      return runAutopickIfExpired(r, players, byId);
+    });
 
     const me = drafterByToken(room, token);
     return json({ room: toPublicRoom(room), meId: me?.id ?? null });

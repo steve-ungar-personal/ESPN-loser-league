@@ -36,10 +36,13 @@ export async function POST(req: Request) {
         slot: wanted,
         token: randomUUID(),
         joinedAt: Date.now(),
+        lastSeenAt: Date.now(),
       };
       room.drafters.push(drafter);
-      // First person through the door runs the draft.
-      if (!room.commissionerId) room.commissionerId = drafter.id;
+      // Deliberately NOT made commissioner. Nobody owns a lobby: every
+      // lobby action is open to every drafter, and pressing Start is what
+      // assigns the role. Handing it to whoever opened the link first is
+      // what left a real draft unstartable on 2026-09-02.
       return drafter;
     });
 

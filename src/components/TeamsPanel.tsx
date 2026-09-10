@@ -12,13 +12,14 @@ const EMPTY_LABEL: Record<SlotKey, string> = {
 };
 
 export default function TeamsPanel({
-  drafters, picks, byId, onClockDrafterId, meId,
+  drafters, picks, byId, onClockDrafterId, meId, commissionerId,
 }: {
   drafters: PublicDrafter[];
   picks: Pick[];
   byId: Map<number, Player>;
   onClockDrafterId: string | null;
   meId: string | null;
+  commissionerId: string | null;
 }) {
   // One pass over picks instead of re-scanning per drafter per slot.
   const filledBy = new Map<string, Record<SlotKey, Player[]>>();
@@ -42,7 +43,14 @@ export default function TeamsPanel({
 
           return (
             <li key={d.id} className={onClock ? 'team onclock' : 'team'}>
-              <span className="tslot">{d.slot}</span>
+              {/* The commissioner is marked by recolouring the slot number
+                  that is already there, so the row costs not one pixel more. */}
+              <span
+                className={d.id === commissionerId ? 'tslot boss' : 'tslot'}
+                title={d.id === commissionerId ? `${d.name} is the commissioner` : undefined}
+              >
+                {d.slot}
+              </span>
               <span className={d.id === meId ? 'tname me' : 'tname'}>{d.name}</span>
 
               <span className="strip">
@@ -77,6 +85,7 @@ export default function TeamsPanel({
       </ul>
       <p className="note legend">
         Slots: QB · RB · RB · 3× TE/WR · K — <strong>coloured = still needed</strong>, grey = drafted
+        {commissionerId && <> · <span className="tslot boss">#</span> = commissioner</>}
       </p>
     </div>
   );

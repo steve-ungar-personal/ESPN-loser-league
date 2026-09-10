@@ -68,3 +68,13 @@ export const MAX_PICK_SECONDS = 600;
 
 /** Seconds between hitting Start and the first pick clock running. */
 export const START_DELAY_SECONDS = 30;
+
+/**
+ * How long a commissioner must go unseen before anyone may take the role.
+ * Measured against the lobby's 10s idle poll, not the 2s draft poll, so this
+ * is six missed polls at worst - long enough to survive a glance at a text.
+ */
+export const COMMISSIONER_IDLE_MS = 60_000;
+
+/** Robot drafters added by a test-mode start. */
+export const BOT_COUNT = 3;

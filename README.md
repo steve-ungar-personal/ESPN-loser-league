@@ -249,10 +249,14 @@ So `src/app/page.tsx` gates polling three ways:
 - **nothing at all** once the draft is `complete` - every roster is full, so
   the state cannot change on its own
 - 2s while `active`, 10s in the lobby
+- **10s while hidden, but only during a live draft** - a backgrounded tab used
+  to stop polling entirely, which meant the drafter who switched apps to read a
+  text got no clock, no state and no notice, and was then auto-drafted. A
+  hidden lobby still stops: there is nothing to miss.
 - immediate refresh on `visibilitychange`, so returning to a tab feels instant
 
-Verified in a browser: 0 requests in 12s hidden, 7 in 12s visible, and 0 in
-14s on a completed draft with the page visible.
+Verified in a browser: 7 requests in 12s visible, 3 in 30s hidden during a live
+draft (was 0 before the hidden heartbeat), and 0 in 14s on a completed draft.
 
 One consequence worth knowing: because a finished draft stops polling, if the
 commissioner hits Reset afterwards, other browsers will not notice until
@@ -268,8 +272,10 @@ src/lib/draft.ts       turn lock, pick validation, autopick
 src/lib/roster.ts      slot limits, TE/WR shared pool
 src/lib/snake.ts       snake order math
 src/lib/store/         DraftStore interface + FileStore (dev) and RedisStore (deployed)
-src/app/api/           players, state, join, start, pick, reset
+src/app/api/           players, state, join, start, pick, reset, pause,
+                       leave, undo, unstart, commissioner, drafts, export
 src/components/        JoinScreen, Lobby, RosterPanel, TeamsPanel, PlayerTable
+src/app/drafts/        saved-draft archive browser
 ```
 
 ## UI notes
@@ -279,13 +285,24 @@ src/components/        JoinScreen, Lobby, RosterPanel, TeamsPanel, PlayerTable
   with the **Draft button pinned to the left edge** so it stays reachable.
 - Inputs are 16px so iOS does not zoom on focus.
 - **All teams** sits beside your roster and highlights whoever is on the clock.
-- **Recent picks** shows 5 rows, then scrolls.
+  The commissioner is marked by recolouring the draft-slot number that is
+  already in the row, so the panel costs no extra width at 12 teams on a phone.
+- **Recent picks** shows 5 rows, then scrolls, and carries the NFL team.
+- **Turn alerts**: the tab title becomes `YOUR PICK` and a notification fires
+  on the edge into your turn. Permission is asked once, in the lobby. The title
+  is the part that has to carry it - iOS needs the site installed to the home
+  screen before web notifications work at all.
 
 ## Known gaps
 
 - **Identity is a name in `localStorage`.** No password. Anyone can claim any
   free name, and clearing browser data loses your seat. Fine for a trusted
   group; add a PIN if that changes.
+- **Anyone in the lobby can start or reset**, and whoever presses Start becomes
+  commissioner. Deliberate: gating an empty room is what left a real draft
+  unstartable on 2026-09-02. A 30-second undo on Start, open to any drafter,
+  covers a misfire; after that the role moves by hand-over or by a 60s idle
+  claim.
 - **Polling every 2s**, not websockets. Fine at this scale.
 - **The ESPN pool is a snapshot.** If the real ESPN draft runs while this app
   is live, newly-drafted players leave the pool within 15 minutes.
