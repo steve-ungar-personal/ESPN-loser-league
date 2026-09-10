@@ -10,7 +10,7 @@ import { countRoster, hasRoomFor, ROSTER_SIZE, START_DELAY_SECONDS } from './ros
 import {
   applyPick, runAutopickIfExpired, onClockDrafter, applyUndo, buildArchive,
   canAdminister, commissionerIsStale, inStartGrace, toPublicRoom, autopickDue, withDrafted,
-  DraftError,
+  requireResetter, DraftError,
 } from './draft';
 import { seasonOf, parseSeason, MIN_SEASON } from './season';
 import { COMMISSIONER_IDLE_MS } from './roster';
@@ -395,6 +395,29 @@ console.log('\nnobody owns the lobby');
   room.commissionerId = 'd1';
   ok('once running, only the commissioner', !canAdminister(room, d2));
   ok('the commissioner can', canAdminister(room, room.drafters[0]));
+}
+
+console.log('\nanyone can close out a finished draft');
+{
+  const room = mkRoom(3);
+  room.status = 'complete';
+  let allowed = true;
+  try {
+    requireResetter(room, null, true);
+  } catch {
+    allowed = false;
+  }
+  ok('a visitor with no seat can clear a finished draft', allowed);
+  throws('but cannot just wipe its picks', () => requireResetter(room, null, false),
+    /Unknown drafter/);
+  throws('nor can a seated non-commissioner', () => requireResetter(room, room.drafters[1], false),
+    /commissioner/);
+
+  room.status = 'active';
+  throws('a running draft still needs the commissioner',
+    () => requireResetter(room, room.drafters[1], true), /commissioner/);
+  throws('and a visitor cannot touch it', () => requireResetter(room, null, true),
+    /Unknown drafter/);
 }
 
 console.log('\nidle commissioner can be replaced');

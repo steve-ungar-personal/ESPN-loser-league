@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { getStore } from '@/lib/store';
 import {
-  toPublicRoom, drafterByToken, requireAdmin, buildArchive, DraftError,
+  toPublicRoom, drafterByToken, requireResetter, buildArchive, DraftError,
 } from '@/lib/draft';
 import { getPlayers } from '@/lib/espn';
 import { seasonOf } from '@/lib/season';
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     // emergency button: if the archive write fails it must still reset, so a
     // failure here logs rather than throws.
     const before = await store.read();
-    requireAdmin(before, drafterByToken(before, token ?? null), 'reset the draft');
+    requireResetter(before, drafterByToken(before, token ?? null), clearDrafters === true);
 
     if (before.picks.length > 0) {
       try {
@@ -59,8 +59,9 @@ export async function POST(req: Request) {
     }
 
     const { room } = await store.update((r) => {
-      const me = drafterByToken(r, token ?? null);
-      requireAdmin(r, me, 'reset the draft');
+      // Re-checked against fresh state: an undo can reopen a finished draft
+      // between the read above and this write.
+      requireResetter(r, drafterByToken(r, token ?? null), clearDrafters === true);
 
       r.picks = [];
       // The snapshot only ever describes picks, and those are gone (and

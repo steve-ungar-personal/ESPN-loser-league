@@ -53,6 +53,24 @@ export function requireAdmin(room: Room, drafter: Drafter | null, action: string
 }
 
 /**
+ * Who may reset. The admin rule, except that a FINISHED draft can be closed
+ * out by anybody - seated or not - with a full reset.
+ *
+ * Otherwise a finished room could only move on from the one browser still
+ * holding the commissioner's seat; lose that browser and next year's lobby
+ * could never open. Nothing is at risk: reset archives the draft before
+ * clearing it, and a draft that is still running stays commissioner-only.
+ */
+export function requireResetter(
+  room: Room,
+  drafter: Drafter | null,
+  clearDrafters: boolean
+): void {
+  if (clearDrafters && room.status === 'complete') return;
+  requireAdmin(room, drafter, 'reset the draft');
+}
+
+/**
  * True when the commissioner has gone quiet long enough for anyone to claim
  * the role. A vacant seat is claimable immediately - there is nobody to wait
  * for.

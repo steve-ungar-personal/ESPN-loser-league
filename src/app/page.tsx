@@ -423,6 +423,27 @@ export default function Page() {
     }
   }
 
+  /**
+   * Closes out a finished draft - open to anyone, seated or watching or
+   * neither, so next year never depends on the commissioner's browser. The
+   * server archives the draft before clearing it, drafters included, so
+   * every seat here is gone afterwards.
+   */
+  function startOver() {
+    if (!room) return;
+    const msg = `Close out the ${room.season} draft and open a new lobby? ` +
+      'The results are saved under "Saved drafts" first.';
+    if (!confirm(msg)) return;
+    act(async () => {
+      const data = await post('/api/reset', { token: identity?.token, clearDrafters: true });
+      localStorage.removeItem(IDENTITY_KEY);
+      localStorage.removeItem(WATCH_KEY);
+      setIdentity(null);
+      setWatch(null);
+      setRoom(data.room);
+    });
+  }
+
   /** Actually leaves now: the seat is released, not just forgotten locally. */
   async function leave() {
     if (identity) {
@@ -455,6 +476,7 @@ export default function Page() {
           room={room}
           onJoin={join}
           onWatch={startWatching}
+          onStartOver={startOver}
           busy={busy}
           error={error}
         />
@@ -664,6 +686,9 @@ export default function Page() {
               View JSON
             </a>
             <a className="dl" href="/drafts">Saved drafts</a>
+            <button className="sm" disabled={busy} onClick={startOver}>
+              Start the next draft
+            </button>
           </div>
         </div>
       )}

@@ -91,6 +91,10 @@ league is renewed, so `ESPN_LEAGUE_ID` carries over untouched.
   saved results and exports, which label their stat columns with it
   (`proj_2027`, `actual_2026`).
 
+A finished draft shows **Start the next draft** to everyone, seated or not, so
+opening next year's lobby never depends on the browser that ran this year's.
+It saves the results under Saved drafts first, then clears the room.
+
 If the lobby says ESPN has no season for the league yet, the league hasn't been
 renewed for that year. Renew it on ESPN, or pick the previous year.
 
