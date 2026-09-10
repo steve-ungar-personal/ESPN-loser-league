@@ -28,9 +28,58 @@ Vercel login on draft night — exactly the thing that failed on 2026-09-02.
 Everything below has to be doable from a phone, in the app, by whoever is in the
 room. Do not re-propose the env-var route.
 
-**Two things are needed.**
+**Three things are needed. The first one alone would have prevented
+2026-09-02, and it is the answer to "assign the commissioner without copying a
+cookie": stop having a commissioner until there is something to commission.**
 
-### 1a. Hand the role over deliberately
+### 1a. Nobody owns the lobby
+
+**The proposal: there is no commissioner while `status === 'lobby'`.** Drop the
+line in `/api/join` that hands the role to the first arrival, and open every
+lobby-only action to any drafter in the room:
+
+- **Start** — any drafter may press it, and pressing it is what *assigns* the
+  role: `/api/start` sets `r.commissionerId = me.id`. Whoever says "right,
+  we're going" is in practice the person running the league.
+- **Reset** — any drafter, while in the lobby. There is nothing to destroy; a
+  lobby has no picks. This is the exact button Juan could not press on
+  2026-09-02.
+- **Remove a drafter** — any drafter, lobby only. Item 3 needs that removal
+  endpoint regardless; this is the same route with somebody else's id.
+
+**Why this is enough.** The 2026-09-02 failure was entirely a *lobby* failure.
+Mike joined first and the room needed clearing before a single pick had been
+made. Every gate that mattered that night was guarding an empty room.
+
+**Plus a 30-second undo on Start.** `/api/start` already sets
+`startsAt = now + START_DELAY_SECONDS` (30s) and `applyPick` already refuses
+every pick until it passes — so for those 30 seconds the draft is live but
+provably empty. Let **any** drafter press "Not yet — back to the lobby" while
+`Date.now() < startsAt`: status back to `'lobby'`, `startsAt` / `deadline` /
+`startedAt` / `commissionerId` nulled, `drafters` untouched. A premature start,
+or one with the wrong timer, is undone by anyone, inside a window the code
+already provides, before any state exists worth protecting. After the grace
+lapses the role is real and 1b/1c govern.
+
+**What it costs.** Any drafter can start the draft. On a group text with eight
+friends that is a social problem with a 30-second undo, not a security one —
+and the alternative is what actually happened, which was that the league could
+not run at all.
+
+**Why not a code or a PIN.** Both are the obvious alternatives and both are
+worse here:
+
+- A **claim code** generated when the room is created and shown once is still a
+  bearer secret somebody has to have kept. That is the cookie problem with one
+  extra indirection — and on 2026-09-02 nobody would have had it.
+- A **commissioner-set PIN** is genuinely useful for exactly one case: the
+  commissioner's phone died mid-draft and they want the role back on another
+  device. 1c covers that case with no new secret, no new field and no new
+  screen. Keep the PIN in reserve; do not build it first.
+
+Neither is needed for the lobby, which is where the problem actually was.
+
+### 1b. Hand the role over deliberately
 
 `POST /api/commissioner` with the current commissioner's token and a target
 drafter id; sets `room.commissionerId` and returns the room. UI is a "Make
@@ -38,7 +87,7 @@ commissioner" action next to each other name, in the lobby drafter list and in
 the in-draft admin row. Cheap, and it covers the ordinary case of the wrong
 person having joined first.
 
-### 1b. Take the role over when the commissioner is gone
+### 1c. Take the role over when the commissioner is gone
 
 The hard case: the commissioner has vanished and nobody can start, pause, reset
 or transfer. This needs a path that does **not** depend on the commissioner
@@ -59,8 +108,8 @@ a write that already happens on every poll.
   the old commissioner loses the admin row on their next poll.
 - Once claimed, **reset works normally**. The existing `clearDrafters` reset
   already wipes drafters and nulls `commissionerId`, which is the "reset all"
-  escape hatch — it just needs somebody authorised to press it, and 1b is what
-  provides that.
+  escape hatch — it just needs somebody authorised to press it, and 1a (in the
+  lobby) and 1c (mid-draft) are what provide that.
 
 **Fallback if the idle timeout proves flaky** (a commissioner whose phone
 screen locks stops polling and looks "gone" while sitting right there): an
@@ -367,3 +416,178 @@ Watch out for:
   draft plus a few when someone browses past results. Note the tier also caps
   you at **1 database**, so a separate archive DB is not an option on free;
   same instance, different keys.
+
+## 7. Solo test mode — one human, three robots
+
+**The problem.** Trying the app end to end needs a second person, or
+`scripts/sim-draft.mjs` and a terminal. `/api/start` refuses
+`drafters.length < 2`. There is no way to click through a real draft alone — on
+a phone, the week before, just to confirm the thing works.
+
+**The shape, decided.** With exactly one drafter in the lobby, offer a **Test
+draft** option. Starting in that mode creates three robot drafters and marks
+the room as a test.
+
+**Decided: no separate robot clock.** The robots pick on the ordinary pick
+timer, exactly like a human who has wandered off. `runAutopickIfExpired`
+already makes a legal, roster-aware, best-available pick for whoever's deadline
+has lapsed, and any `/api/state` poll drives it — so a robot is simply a
+drafter nobody is clicking for. **Not one line of clock logic changes.** An
+earlier version of this note proposed a 5-second bot timer; it is not worth the
+code, and the next paragraph is why.
+
+**Speed comes from the timer that already exists.** The lobby's seconds-per-pick
+input already goes down to `MIN_PICK_SECONDS` (5). Start a test draft at 5s and
+the 21 robot picks are done in under two minutes; start it at 90s and you get a
+realistic-feeling draft you can walk away from. That is a better control than a
+hardcoded bot constant — it is the commissioner's choice each time, and it is
+already built and already validated.
+
+**Sketch:**
+
+- `Drafter` grows `bot?: true`; `Room` grows `test?: true`. Both optional, so a
+  room already sitting in Upstash deserializes unchanged — `asRoom` in
+  `redisStore.ts` casts raw JSON straight to `Room` with no migration step.
+  Note `bot` is purely for display and cleanup: no pick path ever reads it.
+- `/api/start` accepts `testMode?: boolean`. **Gate it hard:** robots are
+  created only when `testMode === true` **and** `r.drafters.length === 1`.
+  Never infer test mode from the drafter count alone — a real draft night where
+  one person has joined so far must keep saying "Need at least 2 drafters".
+- Robots are appended *after* the existing slot-compression step, so the human
+  is slot 1 and the robots are 2, 3 and 4. Name them so nobody could mistake
+  one for a person — `Robo 2`, `Robo 3`, `Robo 4` — and give each a
+  `randomUUID()` token that is never returned to anyone, so every existing
+  token check keeps working untouched.
+- Set `r.test = true` in the same mutation. That flag is what item 8 filters
+  on, and it should ride into the archive with the rest of the room.
+- Show it loudly: a **TEST DRAFT** banner in the topbar, and a robot marker
+  next to bot names in `Lobby`, `TeamsPanel` and the pick feed. A test draft
+  mistaken for the real one is worse than having no test mode.
+
+Watch out for:
+
+- **One clock governs everyone, robots and human alike.** Dropping to 5s to
+  make the robots quick also gives *you* 5 seconds to make each of your seven
+  picks. Fine for a smoke test, useless for browsing the board. There is no way
+  to change `pickSeconds` after Start — it is written in exactly one place,
+  `/api/start` — so the choice is made once, in the lobby, and lived with.
+  Around 15–20s is the setting that is quick without being unusable.
+- **Robots only move when somebody polls.** `runAutopickIfExpired` fires from
+  `/api/state`, and `page.tsx` skips the poll entirely while `document.hidden`.
+  With one human in the room, backgrounding the tab freezes the robots dead.
+  That is the existing design meeting its smallest case rather than a new bug,
+  but say so on the banner — and item 9 makes the hidden tab keep polling,
+  which fixes this as a side effect.
+- **Do not push the clock under the poll interval.** `POLL_MS` is 2s, so a 5s
+  pick actually resolves as 5–7s. That is exactly why `MIN_PICK_SECONDS` is 5
+  and why `roster.ts` says so in a comment; the floor is not arbitrary and
+  should not be lowered for robots.
+- **Reset must take the robots with it.** `/api/reset` without `clearDrafters`
+  keeps `r.drafters` — which would leave a lobby holding one human and three
+  robots and no way to remove them. Have reset always drop `d.bot` drafters and
+  clear `r.test`, whatever `clearDrafters` says.
+- **Deterministic by design.** `bestAvailableFor` walks the ESPN-ranked pool,
+  so every robot takes the best legal player and two test drafts against the
+  same pool come out identical. Right for testing, wrong for realism — if a
+  less predictable robot is ever wanted, randomize among the top few **inside
+  test mode only**. Real autopick being predictable is a feature.
+- **`totalPicks` becomes 28.** A solo test is a full 28-pick draft of which the
+  human makes seven — a couple of minutes at 5s, half an hour at 90s.
+- **Joining is already closed.** `/api/join` refuses once `status !== 'lobby'`,
+  so nobody can wander into a running test. Good as-is.
+
+## 8. A page for saved drafts — review, download, delete
+
+**Depends on item 6.** Item 6 archives drafts; this is the front door to them.
+Build 6 first or the page has nothing to list.
+
+**The shape.** A `/drafts` route listing every archived draft — label, date,
+drafter count, pick count, a TEST tag from item 7's `room.test` — with the
+three existing export links per row, and a Delete.
+
+**Sketch.**
+
+- `DraftStore` grows `listArchives()`, `readArchive(id)` and `deleteArchive(id)`
+  alongside item 6's `archive()`.
+- **The index must hold summaries, not drafts.** Keep `jpll:drafts` as a list
+  of `{ id, label, at, drafters, picks, test }` records — a few dozen bytes
+  each — and the full ~24 KB document under `jpll:draft:<id>`, read only when
+  someone opens or exports one. Rendering the list by loading every archive
+  would undo item 6's entire bandwidth argument.
+- **Reading stays open.** `/api/export`, `/api/players` and `/api/state` are
+  all unauthenticated already (item 4 leans on exactly that), so `GET
+  /api/drafts` should be too. Once tokens are stripped there is nothing private
+  in an archive.
+- Reuse the export route rather than writing a second one:
+  `/api/export?draft=<id>&format=rosters|picks|json`, resolving players from
+  the archive's **snapshot** instead of `getPlayers()`. That is item 6's trap,
+  and it is the whole reason the page is worth anything a year later.
+
+**Delete is the part to get right.** The list is not the live room, so
+`commissionerId` does not naturally apply — and this is the only destructive
+control in the app that no Reset can walk back.
+
+- **Test drafts:** deletable freely, by anyone, one tap. They are disposable by
+  definition and they are what will fill the list fastest.
+- **Real drafts:** require the current live-room commissioner's token **and** a
+  typed confirmation of the draft's label. The bare `confirm()` that Reset uses
+  in `page.tsx` is not enough for the only copy of a season. Put "Download
+  JSON" in the same dialog.
+- **`DELETE /api/drafts/<id>`, never a GET.** A link prefetcher or a stray tap
+  must not be able to delete a season.
+- **Order the two writes so a failure is safe.** Remove the index entry first,
+  then the `jpll:draft:<id>` key. A torn delete then leaves an orphaned,
+  unreferenced key — invisible and harmless — instead of a list row pointing at
+  nothing.
+
+Watch out for:
+
+- **The archive of record already exists on disk.** `archive/2026/` holds the
+  2026 picks CSV, rosters CSV and JSON, committed to the repo. That copy is the
+  one that outlives Upstash, and the two should not silently disagree — either
+  seed the archive store from it, or say on the page that pre-feature drafts
+  live in the repo.
+- **Nothing here needs a poll.** It is a static list: fetch on mount, no
+  interval. Do not let it inherit `page.tsx`'s polling reflex.
+- **Deleting the draft you are looking at.** Navigate back to the list on
+  success rather than leaving a dead detail view behind.
+- **Label collisions.** "2026 season" twice is confusing, not an error. Key on
+  `id`, show the date beside the label, and let duplicates through rather than
+  inventing a uniqueness rule nobody asked for.
+
+## 9. A hidden tab never learns it is your turn
+
+This is probably *why* autopicks happen. In `page.tsx` the poll is
+`if (!document.hidden) refresh()`, so a backgrounded tab stops polling
+entirely — no clock, no state, no notice. The drafter who switched apps to read
+a text is precisely the drafter who gets auto-drafted. Two small parts:
+
+- Keep a **slow** poll (10s, the existing `IDLE_POLL_MS`) alive while hidden,
+  but only while `status === 'active'`. One hidden tab at 10s costs a fifth of
+  a visible one, and the existing stop-at-complete still covers the tab left
+  open for a month.
+- On the transition into `isMyTurn`, fire a `Notification` and set
+  `document.title` to a "YOUR PICK" alert, restoring it when the turn ends. Ask
+  for notification permission once, **in the lobby**, never mid-draft. The
+  title change still works where notifications are denied, and on iOS Safari,
+  where web notifications need the site installed to the home screen — so the
+  title is the fallback that has to carry the feature, not a nicety.
+
+Watch out for:
+
+- **A hidden tab that polls also autopicks.** `/api/state` runs
+  `runAutopickIfExpired` for every caller, so this quietly adds background
+  drivers of other people's lapsed clocks. That is the existing design (item 4
+  makes the same observation about watchers) and it is arguably good — the
+  draft stalls less — but it means "resume polling while hidden" is not a
+  read-only change.
+- **Bandwidth.** Ten tabs left hidden through a 90-minute draft at 10s is ~5,400
+  extra polls. Against the ~21,000 a draft already spends that is real but not
+  frightening; it is also the reason to keep the hidden cadence at 10s and
+  resist making it 2s "so the notification is prompt".
+- **Do not notify for someone else's turn.** Fire only on the false→true edge
+  of `isMyTurn`, and never during the opening grace, or the first thing every
+  drafter learns about the feature is that it lies.
+
+Cheapest large improvement on this list: it attacks the cause of the thing
+item 2 exists to clean up after.
