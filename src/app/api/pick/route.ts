@@ -9,6 +9,7 @@ import {
   DraftError,
 } from '@/lib/draft';
 import { seasonOf } from '@/lib/season';
+import { saveArchiveQuietly, needsSaving } from '@/lib/archiving';
 import { json, fail, body } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -39,6 +40,9 @@ export async function POST(req: Request) {
 
       return applyPick(r, me.id, id, byId, false);
     });
+
+    // The last pick saves the draft, so nobody has to remember to.
+    if (room.status === 'complete' && needsSaving(room)) await saveArchiveQuietly(store);
 
     return json({ pick: result, room: toPublicRoom(room) });
   } catch (err) {

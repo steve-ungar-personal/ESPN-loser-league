@@ -95,11 +95,11 @@ export default function JoinScreen({
             </a>
           </div>
           <button className="primary" disabled={busy} onClick={onStartOver}>
-            Start the next draft
+            Exit to lobby
           </button>
           <p className="note" style={{ margin: 0 }}>
-            Saves the {room.season} results under Saved drafts, then opens an
-            empty lobby for everyone.
+            The {room.season} results are already saved under Saved drafts.
+            This clears the board and opens an empty lobby for everyone.
           </p>
         </>
       )}

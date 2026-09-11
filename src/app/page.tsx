@@ -239,6 +239,15 @@ export default function Page() {
 
   useEffect(() => () => { document.title = BASE_TITLE; }, []);
 
+  // A rejection describes the moment it happened. Once the board has moved on
+  // - a pick landed, or the clock came round to you - "It is not your turn"
+  // is stale, and leaving it up next to "You are on the clock" reads as the
+  // board contradicting itself.
+  const picksMade = room?.picks.length ?? 0;
+  useEffect(() => {
+    setError(null);
+  }, [picksMade, canDraft]);
+
   // Clock box colour: plain when it is not your pick or the draft has not
   // started ticking, then green -> yellow -> red as your own clock runs down.
   const urgency =
@@ -431,8 +440,8 @@ export default function Page() {
    */
   function startOver() {
     if (!room) return;
-    const msg = `Close out the ${room.season} draft and open a new lobby? ` +
-      'The results are saved under "Saved drafts" first.';
+    const msg = `Exit to the lobby? The ${room.season} results are already saved ` +
+      'under "Saved drafts", and the board clears for everyone.';
     if (!confirm(msg)) return;
     act(async () => {
       const data = await post('/api/reset', { token: identity?.token, clearDrafters: true });
@@ -558,14 +567,16 @@ export default function Page() {
                   R{room.currentRound}/{ROSTER_SIZE} · pick {room.currentPickInRound}/
                   {room.drafters.length} · overall {room.picks.length + 1}/{room.totalPicks}
                 </div>
+                {/* Deliberately the same line whether paused or not: the
+                    readout beside it and the border already say PAUSED, and
+                    swapping this text too made the whole top bar jump on
+                    every pause and again on every unpause. */}
                 <strong className="onclockname">
-                  {room.paused
-                    ? `Paused — ${onClock?.name ?? '—'} is on the clock`
-                    : counting
-                      ? `Get ready — ${onClock?.name ?? '—'} picks first`
-                      : canDraft
-                        ? 'You are on the clock'
-                        : `On the clock: ${onClock?.name ?? '—'}`}
+                  {counting
+                    ? `Get ready — ${onClock?.name ?? '—'} picks first`
+                    : canDraft
+                      ? 'You are on the clock'
+                      : `On the clock: ${onClock?.name ?? '—'}`}
                 </strong>
               </div>
               <div
@@ -606,29 +617,41 @@ export default function Page() {
           )}
           {isCommish && (
             <>
+              {/* Undo sits BEFORE Pause and is always rendered once there are
+                  picks, greyed until the clock is stopped. Appearing only
+                  while paused made the row grow and carried Pause off to the
+                  left, so the button moved out from under the cursor on the
+                  way to unpausing. */}
+              {room.picks.length > 0 && (
+                <button
+                  className="sm"
+                  disabled={busy || !(room.paused || done)}
+                  onClick={undo}
+                  title={
+                    room.paused || done
+                      ? 'Removes one pick per press. The clock stays stopped until you unpause.'
+                      : 'Pause the draft first, then undo removes one pick per press.'
+                  }
+                >
+                  ↶ Undo {lastPickLabel(room, byId)}
+                </button>
+              )}
+              {done && (
+                <button className="sm" disabled={busy} onClick={saveResults}>
+                  ✎ Rename results
+                </button>
+              )}
+              {/* Last, so the right edge anchors it: whatever appears beside
+                  it grows leftwards and this stays under the cursor. */}
               {room.status === 'active' && (
                 <button
-                  className={room.paused ? 'sm primary' : 'sm'}
+                  className={room.paused ? 'sm primary pausebtn' : 'sm pausebtn'}
                   disabled={busy}
                   onClick={() => togglePause(!room.paused)}
                 >
                   {room.paused ? '▶ Unpause' : '❚❚ Pause'}
                 </button>
               )}
-              {(room.paused || done) && room.picks.length > 0 && (
-                <button className="sm" disabled={busy} onClick={undo}>
-                  ↶ Undo {lastPickLabel(room, byId)}
-                </button>
-              )}
-              {done && (
-                <button className="sm" disabled={busy} onClick={saveResults}>
-                  ⬇ Save results
-                </button>
-              )}
-              {!done && (
-                <button className="sm danger" onClick={() => reset(false)}>Reset picks</button>
-              )}
-              <button className="sm danger" onClick={() => reset(true)}>Reset all</button>
             </>
           )}
           {watching && (
@@ -638,13 +661,6 @@ export default function Page() {
       </div>
 
       {error && <div className="err">{error}</div>}
-
-      {room.paused && isCommish && room.picks.length > 0 && (
-        <p className="note" style={{ margin: 0 }}>
-          Undo removes one pick per press, and the clock stays stopped until you
-          unpause.
-        </p>
-      )}
 
       {/* Handing the role over deliberately. Only meaningful once the draft is
           running: in the lobby nobody holds it and everyone has every button. */}
@@ -674,7 +690,8 @@ export default function Page() {
           <div>
             <h2 style={{ margin: 0 }}>{room.season} draft results</h2>
             <p className="note" style={{ margin: '4px 0 0' }}>
-              Saved on the server too — these links work any time, for everyone.
+              Saved automatically{room.archive ? ` as “${room.archive.label}”` : ''} — these
+              links work any time, for everyone.
             </p>
           </div>
           <div className="row exports">
@@ -687,7 +704,7 @@ export default function Page() {
             </a>
             <a className="dl" href="/drafts">Saved drafts</a>
             <button className="sm" disabled={busy} onClick={startOver}>
-              Start the next draft
+              Exit to lobby
             </button>
           </div>
         </div>
@@ -748,6 +765,16 @@ export default function Page() {
           busyId={busyId}
         />
       </div>
+
+      {/* Kept well away from Pause. These wipe the draft, and sitting next to
+          the button the commissioner reaches for mid-draft they were one
+          mis-click from taking the whole thing down. */}
+      {isCommish && !done && (
+        <div className="row resetrow">
+          <button className="sm danger" onClick={() => reset(false)}>Reset picks</button>
+          <button className="sm danger" onClick={() => reset(true)}>Reset all</button>
+        </div>
+      )}
     </div>
   );
 }

@@ -3,6 +3,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ArchiveSummary } from '@/lib/types';
 
+/** Drafts saved before the season was recorded were drafted the year they were saved. */
+function draftYear(d: ArchiveSummary): number {
+  return d.season ?? new Date(d.at).getFullYear();
+}
+
+/** True when the label carries something the row does not already say. */
+function renamed(d: ArchiveSummary): boolean {
+  const year = String(draftYear(d));
+  const label = d.label.trim();
+  if (label === year || label === `${year} season` || label === `${year} draft`) return false;
+  // Drafts saved before this were labelled with a timestamp, which would sit
+  // here repeating the date and time printed right below it.
+  return Number.isNaN(Date.parse(label));
+}
+
 export default function DraftsPage() {
   const [drafts, setDrafts] = useState<ArchiveSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +62,9 @@ export default function DraftsPage() {
         <div className="brand">
           <h1>Saved drafts</h1>
           <p className="note" style={{ margin: 0 }}>
-            Every draft is archived automatically when the room is reset, so the
-            reset button stops being the thing that destroys last year.
+            Every draft saves itself the moment it finishes, and again if the
+            room is reset — so nothing here depends on anyone remembering to
+            press a button on draft night.
           </p>
         </div>
         <a className="dl" href="/">← Back to the draft</a>
@@ -68,17 +84,39 @@ export default function DraftsPage() {
             {drafts.map((d) => (
               <li key={d.id} className="draftrow">
                 <div className="dmeta">
+                  {/* The year is what anyone is actually looking for in this
+                      list - "the 2026 draft" - so it leads, and the day and
+                      time that tell two drafts of one year apart follow it.
+                      A name someone typed is kept, but only when it says
+                      something the year has not already said. */}
                   <div className="dname">
-                    {d.label}
+                    <span className="dyear">{draftYear(d)}</span>
+                    {renamed(d) && <span className="dlabel">{d.label}</span>}
                     {d.test && <span className="testtag">TEST</span>}
                   </div>
                   <div className="note">
-                    {d.season ? `${d.season} season · ` : ''}
                     {new Date(d.at).toLocaleString()} · {d.drafters} teams ·{' '}
                     {d.picks} picks
                   </div>
                 </div>
                 <div className="row">
+                  {/* First, and always the same width whether or not this row
+                      has one, so the downloads line up straight down the
+                      list. Only test drafts can be removed: a real draft is
+                      one a year at ~24 KB, so deleting one solves nothing the
+                      league has - the button's only realistic use is losing a
+                      season by accident. */}
+                  {d.test ? (
+                    <button
+                      className="sm danger dact"
+                      disabled={busyId === d.id}
+                      onClick={() => remove(d)}
+                    >
+                      {busyId === d.id ? 'Deleting…' : 'Delete'}
+                    </button>
+                  ) : (
+                    <span className="dact" aria-hidden="true" />
+                  )}
                   <a className="dl primary-dl" href={`/api/export?draft=${d.id}&format=rosters`}>
                     ⬇ Rosters CSV
                   </a>
@@ -93,19 +131,6 @@ export default function DraftsPage() {
                   >
                     View JSON
                   </a>
-                  {/* Only test drafts can be removed. A real draft is one a
-                      year at ~24 KB, so deleting one solves nothing the league
-                      has - the button's only realistic use is losing a season
-                      by accident. */}
-                  {d.test && (
-                    <button
-                      className="sm danger"
-                      disabled={busyId === d.id}
-                      onClick={() => remove(d)}
-                    >
-                      {busyId === d.id ? 'Deleting…' : 'Delete'}
-                    </button>
-                  )}
                 </div>
               </li>
             ))}

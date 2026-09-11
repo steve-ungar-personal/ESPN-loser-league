@@ -97,6 +97,14 @@ export interface Room {
   /** The calendar year `season` was chosen in. */
   seasonChosenIn?: number;
   /**
+   * The saved draft this room has already been written to. A draft saves
+   * itself the moment it finishes, and keeping the id here means a later
+   * rename, or the reset that clears the board, updates that same saved draft
+   * instead of leaving a second copy behind. `picks` is what it covered, so a
+   * pick undone and retaken is noticed and rewritten.
+   */
+  archive?: { id: string; label: string; picks: number };
+  /**
    * Every player as they were WHEN DRAFTED, keyed by id.
    *
    * This has to be captured at pick time, not at archive time. getPlayers()

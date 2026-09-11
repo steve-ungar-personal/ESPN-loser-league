@@ -13,6 +13,8 @@ import {
   requireResetter, DraftError,
 } from './draft';
 import { seasonOf, parseSeason, MIN_SEASON } from './season';
+import { comparePlayers } from './sortPlayers';
+import { needsSaving } from './archiving';
 import { COMMISSIONER_IDLE_MS } from './roster';
 
 let passed = 0;
@@ -395,6 +397,44 @@ console.log('\nnobody owns the lobby');
   room.commissionerId = 'd1';
   ok('once running, only the commissioner', !canAdminister(room, d2));
   ok('the commissioner can', canAdminister(room, room.drafters[0]));
+}
+
+console.log('\nsorting the board keeps blanks at the bottom');
+{
+  const has = { ...mkPlayer(1, 'WR', 5), proj: 120 };
+  const more = { ...mkPlayer(2, 'RB', 2), proj: 200 };
+  const blank = { ...mkPlayer(3, 'WR', 400), proj: null };
+
+  // The regression: a missing value stood in as Infinity, which reads right
+  // ascending and exactly backwards descending - and Proj sorts descending by
+  // default, so the column opened on a screenful of dashes.
+  ok('descending puts a projection above a blank', comparePlayers(has, blank, 'proj', false) < 0);
+  ok('ascending does too', comparePlayers(has, blank, 'proj', true) < 0);
+  ok('and it holds the other way round', comparePlayers(blank, has, 'proj', false) > 0);
+
+  ok('descending is still biggest first', comparePlayers(more, has, 'proj', false) < 0);
+  ok('ascending is still smallest first', comparePlayers(has, more, 'proj', true) < 0);
+  eq('two blanks fall back to rank', comparePlayers(blank, { ...blank, id: 4, espnRank: 1 }, 'proj', false) > 0, true);
+
+  ok('names still sort alphabetically',
+    comparePlayers({ ...has, name: 'Aaron' }, { ...more, name: 'Zack' }, 'name', true) < 0);
+}
+
+console.log('\na finished draft saves itself once');
+{
+  const room = mkRoom(2);
+  ok('an empty room has nothing to save', !needsSaving({ picks: [], archive: undefined }));
+
+  applyPick(room, 'd1', pickIdFor(room, 'RB'), byId, false);
+  ok('picks with no saved copy need saving', needsSaving(room));
+
+  room.archive = { id: 'abc123', label: '2026 season', picks: room.picks.length };
+  ok('and once saved, every later poll leaves it alone', !needsSaving(room));
+
+  // Undo and re-pick: same count, different picks - but the room is written
+  // again on the way back through complete, under the same id.
+  applyPick(room, 'd2', pickIdFor(room, 'WR'), byId, false);
+  ok('a further pick makes the saved copy stale again', needsSaving(room));
 }
 
 console.log('\nanyone can close out a finished draft');

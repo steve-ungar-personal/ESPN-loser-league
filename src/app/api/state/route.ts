@@ -4,6 +4,7 @@ import {
   toPublicRoom, runAutopickIfExpired, drafterByToken, autopickDue, withDrafted,
 } from '@/lib/draft';
 import { seasonOf } from '@/lib/season';
+import { saveArchiveQuietly, needsSaving } from '@/lib/archiving';
 import { json, fail } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,10 @@ export async function GET(req: Request) {
         return runAutopickIfExpired(r, players, new Map(players.map((p) => [p.id, p])));
       }));
     }
+
+    // A draft finished by autopick saves itself too - whoever's poll made the
+    // last pick writes it. Once saved this is a comparison, not a write.
+    if (room.status === 'complete' && needsSaving(room)) await saveArchiveQuietly(store);
 
     const me = drafterByToken(room, token);
     return json({ room: toPublicRoom(room), meId: me?.id ?? null });

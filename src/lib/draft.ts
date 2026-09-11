@@ -115,6 +115,7 @@ export function toPublicRoom(room: Room): PublicRoom {
     serverNow: Date.now(),
     test: room.test,
     season: seasonOf(room),
+    archive: room.archive,
   };
 }
 

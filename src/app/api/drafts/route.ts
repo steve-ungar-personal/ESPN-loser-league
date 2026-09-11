@@ -1,12 +1,7 @@
-import { randomUUID } from 'crypto';
 import { getStore } from '@/lib/store';
-import { getPlayers } from '@/lib/espn';
-import { seasonOf } from '@/lib/season';
-import {
-  drafterByToken, requireAdmin, buildArchive, DraftError,
-} from '@/lib/draft';
+import { drafterByToken, requireAdmin, DraftError } from '@/lib/draft';
+import { saveArchive } from '@/lib/archiving';
 import { json, fail, body } from '@/lib/api';
-import type { Player } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +22,11 @@ export async function GET() {
   }
 }
 
-/** "Save results" - archives the current room without clearing it, under a name. */
+/**
+ * Renames the results. A draft saves itself the moment it finishes, so this
+ * puts a name people will recognise on that same saved draft rather than
+ * writing a second copy of it.
+ */
 export async function POST(req: Request) {
   try {
     const { token, label } = await body<{ token?: string; label?: string }>(req);
@@ -35,22 +34,10 @@ export async function POST(req: Request) {
     const room = await store.read();
 
     requireAdmin(room, drafterByToken(room, token ?? null), 'save the results');
-    if (room.picks.length === 0) throw new DraftError('There is nothing to save yet.');
 
-    const season = seasonOf(room);
-    const clean = (label ?? '').trim().slice(0, 60) || `${season} season`;
-    // The pick-time snapshot carries the players; the live pool is only a
-    // fallback for rooms drafted before it existed, so a dead ESPN call must
-    // not be able to block a save.
-    let players: Player[] = [];
-    try {
-      players = await getPlayers(season);
-    } catch (err) {
-      console.error('[drafts] player pool unavailable, using the snapshot:', err);
-    }
-    const byId = new Map(players.map((p) => [p.id, p]));
-    const draft = buildArchive(room, byId, clean, randomUUID().slice(0, 8));
-    await store.archive(draft);
+    const clean = (label ?? '').trim().slice(0, 60) || undefined;
+    const draft = await saveArchive(store, clean);
+    if (!draft) throw new DraftError('There is nothing to save yet.');
 
     return json({ saved: { id: draft.id, label: draft.label, at: draft.at } });
   } catch (err) {

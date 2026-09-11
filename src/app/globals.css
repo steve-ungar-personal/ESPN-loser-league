@@ -130,6 +130,9 @@ td.name { font-weight: 600; }
   display: flex; align-items: center; gap: 14px;
   padding: 7px 13px; border: 1px solid var(--line);
   border-radius: 10px; background: var(--panel);
+  /* Fixed width: pausing must not resize this box and shove every button
+     beside it sideways. A long name wraps inside instead. */
+  width: 360px; max-width: 100%;
 }
 /* No background unless it is your pick; then green -> yellow -> red.
    Deliberately light so it is unmissable on a dark board, with dark text. */
@@ -173,8 +176,10 @@ a.dl {
 }
 a.dl:hover { border-color: var(--accent); color: var(--accent); }
 
+/* Wide enough for PAUSED and centred, so the readout swaps in place rather
+   than resizing the box around it. */
 .clock { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums;
-         min-width: 62px; text-align: right; }
+         min-width: 96px; text-align: center; }
 .clock.low { color: var(--bad); }
 .clock.paused { color: var(--warn); font-size: 17px; letter-spacing: 1px; }
 .clockbox.pausedbox { border-color: var(--warn);
@@ -184,7 +189,7 @@ a.dl:hover { border-color: var(--accent); color: var(--accent); }
 @media (max-width: 640px) {
   .topbar { gap: 9px; }
   .brand { flex: 1 1 100%; }
-  .clockbox { flex: 1 1 100%; justify-content: space-between; padding: 6px 11px; }
+  .clockbox { flex: 1 1 100%; width: auto; justify-content: space-between; padding: 6px 11px; }
   .adminrow { flex: 1 1 100%; }
 }
 
@@ -401,3 +406,32 @@ li.draftrow .dname { font-weight: 650; overflow-wrap: anywhere; }
   li.draftrow .row { flex: 1 1 100%; }
   li.draftrow .row a.dl { flex: 1 1 auto; text-align: center; }
 }
+
+/* ---------- steadiness while paused ---------- */
+
+/* Pause and Unpause are the same button in the same place: it must not
+   resize under the cursor when its label changes. */
+.pausebtn { min-width: 104px; }
+
+/* Reset lives under the player list, not beside Pause. */
+.resetrow { justify-content: flex-end; margin-top: 2px; }
+
+/* ---------- all teams: names before boxes ---------- */
+
+/* Twelve teams in a sidebar column left the name about four characters wide.
+   The row wraps now, so names get the space and the strip drops onto its own
+   line when it cannot fit beside one. */
+li.team { flex-wrap: wrap; row-gap: 2px; }
+.tname { flex: 1 1 90px; min-width: 90px; }
+.tcount { order: 3; }
+.strip { order: 4; margin-left: 24px; }
+
+/* ---------- saved drafts ---------- */
+
+/* Delete leads every row and holds its width even when a row has none, so the
+   downloads line up straight down the list. */
+.dact { flex: 0 0 74px; }
+
+/* The year leads a saved draft; a typed name rides along after it. */
+.dyear { font-size: 16px; font-weight: 700; }
+.dlabel { margin-left: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); }

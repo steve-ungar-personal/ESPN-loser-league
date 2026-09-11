@@ -2,10 +2,7 @@
 import { useMemo, useState } from 'react';
 import type { Player, Pos } from '@/lib/types';
 import { hasRoomFor, type SlotCounts } from '@/lib/roster';
-
-type SortKey =
-  | 'espnRank' | 'name' | 'pos' | 'proTeam' | 'bye'
-  | 'adp' | 'auctionValue' | 'proj' | 'prevActual' | 'percentOwned';
+import { comparePlayers, ASC_BY_DEFAULT, type SortKey } from '@/lib/sortPlayers';
 
 type Col = { key: SortKey; label: string; left?: boolean; title?: string };
 
@@ -18,7 +15,6 @@ function columns(season: number): Col[] {
     { key: 'proTeam', label: 'Tm', left: true },
     { key: 'bye', label: 'Bye', title: 'Bye week' },
     { key: 'adp', label: 'ADP', title: 'Average draft position across ESPN' },
-    { key: 'auctionValue', label: '$', title: 'Average auction value' },
     { key: 'proj', label: 'Proj', title: `Projected ${season} fantasy points` },
     { key: 'prevActual', label: String(season - 1), title: `Actual ${season - 1} fantasy points` },
     { key: 'percentOwned', label: 'Own%', title: 'Percent rostered across ESPN' },
@@ -26,9 +22,6 @@ function columns(season: number): Col[] {
 }
 
 const FILTERS: (Pos | 'ALL' | 'FLEX')[] = ['ALL', 'QB', 'RB', 'WR', 'TE', 'K', 'FLEX'];
-
-// Ranks read best smallest-first; points and money read best largest-first.
-const ASC_BY_DEFAULT = new Set<SortKey>(['espnRank', 'adp', 'name', 'pos', 'proTeam', 'bye']);
 
 function fmt(v: number | null, digits = 1): string {
   if (v === null) return '—';
@@ -72,19 +65,7 @@ export default function PlayerTable({
       );
     }
 
-    const dir = asc ? 1 : -1;
-    return [...out].sort((a, b) => {
-      const av = a[sort];
-      const bv = b[sort];
-      if (typeof av === 'string' || typeof bv === 'string') {
-        return String(av ?? '').localeCompare(String(bv ?? '')) * dir;
-      }
-      // Missing values always sink to the bottom, whichever way we sort.
-      const an = av === null ? Infinity : av;
-      const bn = bv === null ? Infinity : bv;
-      if (an === bn) return (a.espnRank ?? 99999) - (b.espnRank ?? 99999);
-      return (an < bn ? -1 : 1) * dir;
-    });
+    return [...out].sort((a, b) => comparePlayers(a, b, sort, asc));
   }, [players, filter, q, sort, asc, hideFilled, counts]);
 
   function toggleSort(key: SortKey) {
@@ -215,7 +196,6 @@ export default function PlayerTable({
                   <td className="l">{p.proTeam}</td>
                   <td>{p.bye ?? '—'}</td>
                   <td>{fmt(p.adp)}</td>
-                  <td>{p.auctionValue === null ? '—' : `$${fmt(p.auctionValue, 0)}`}</td>
                   <td>{fmt(p.proj)}</td>
                   <td>{fmt(p.prevActual)}</td>
                   <td>{fmt(p.percentOwned, 0)}</td>
@@ -224,7 +204,7 @@ export default function PlayerTable({
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={11} style={{ textAlign: 'center', color: 'var(--dim)', padding: 24 }}>
+                <td colSpan={10} style={{ textAlign: 'center', color: 'var(--dim)', padding: 24 }}>
                   {hideFilled && hiddenCount > 0
                     ? 'Every player here fills a slot you have already drafted.'
                     : 'No players match.'}
