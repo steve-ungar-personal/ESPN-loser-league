@@ -292,10 +292,13 @@ label.checkbox:hover { color: var(--text); }
 
 /* Roster needs ~275px to fit "Xavier Hutchinson HOU" unwrapped; strip needs ~300px.
    minmax(0,1fr) + min-width:0 keep the table column from blowing out the page. */
-.board { display: grid; grid-template-columns: 610px minmax(0, 1fr);
+/* The 40px the sidebar takes here comes out of slack the player table was
+   spending on an over-wide name column, and buys the teams panel room for a
+   name on the same line as its picks. */
+.board { display: grid; grid-template-columns: 650px minmax(0, 1fr);
          gap: 14px; align-items: start; }
 .board > * { min-width: 0; }
-.sidecols { display: grid; grid-template-columns: 275px minmax(0, 1fr);
+.sidecols { display: grid; grid-template-columns: 250px minmax(0, 1fr);
             gap: 12px; align-items: start; }
 .sidecols > * { min-width: 0; }
 
@@ -416,15 +419,15 @@ li.draftrow .dname { font-weight: 650; overflow-wrap: anywhere; }
 /* Reset lives under the player list, not beside Pause. */
 .resetrow { justify-content: flex-end; margin-top: 2px; }
 
-/* ---------- all teams: names before boxes ---------- */
+/* ---------- all teams: one line per team ---------- */
 
-/* Twelve teams in a sidebar column left the name about four characters wide.
-   The row wraps now, so names get the space and the strip drops onto its own
-   line when it cannot fit beside one. */
-li.team { flex-wrap: wrap; row-gap: 2px; }
-.tname { flex: 1 1 90px; min-width: 90px; }
-.tcount { order: 3; }
-.strip { order: 4; margin-left: 24px; }
+/* Name and picks share a line. What made the name unreadable was everything
+   around it, so the gaps and the slot boxes give the width back instead:
+   enough for a real first name rather than four characters and an ellipsis. */
+li.team { flex-wrap: nowrap; gap: 5px; padding: 3px 4px; }
+.tname { flex: 1 1 auto; min-width: 56px; }
+.box { width: 21px; }
+.tcount { margin-left: 2px; }
 
 /* ---------- saved drafts ---------- */
 
@@ -435,3 +438,12 @@ li.team { flex-wrap: wrap; row-gap: 2px; }
 /* The year leads a saved draft; a typed name rides along after it. */
 .dyear { font-size: 16px; font-weight: 700; }
 .dlabel { margin-left: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+
+/* Circled as well as recoloured: a colour difference alone is not one every
+   reader can see, and this number is the only marker the commissioner gets. */
+.tslot.boss {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; padding: 0; line-height: 1;
+  border: 1px solid var(--accent); border-radius: 999px;
+}
+.legend .tslot.boss { display: inline-flex; width: 17px; vertical-align: -4px; }

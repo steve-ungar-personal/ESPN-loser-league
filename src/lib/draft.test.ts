@@ -14,6 +14,7 @@ import {
 } from './draft';
 import { seasonOf, parseSeason, MIN_SEASON } from './season';
 import { comparePlayers } from './sortPlayers';
+import { resolveViewer } from './viewer';
 import { needsSaving } from './archiving';
 import { COMMISSIONER_IDLE_MS } from './roster';
 
@@ -397,6 +398,31 @@ console.log('\nnobody owns the lobby');
   room.commissionerId = 'd1';
   ok('once running, only the commissioner', !canAdminister(room, d2));
   ok('the commissioner can', canAdminister(room, room.drafters[0]));
+}
+
+console.log('\nwatching survives a seat the room no longer has');
+{
+  const ids = ['d1', 'd2'];
+
+  const seated = resolveViewer('d1', null, ids);
+  eq('a seated drafter sees their own board',
+    [seated.known, seated.watching, seated.viewId], [true, false, 'd1']);
+
+  const watcher = resolveViewer(null, 'd2', ids);
+  eq('a watcher mirrors the team they picked',
+    [watcher.known, watcher.watching, watcher.viewId], [false, true, 'd2']);
+
+  // The regression: watching was gated on having no identity at all, so a
+  // seat cleared by a reset left the Watch buttons doing nothing whatsoever.
+  const stale = resolveViewer('cleared-by-a-reset', 'd2', ids);
+  eq('a seat this room no longer has does not block watching',
+    [stale.known, stale.watching, stale.viewId], [false, true, 'd2']);
+
+  eq('a real seat still wins over a watch', resolveViewer('d1', 'd2', ids).viewId, 'd1');
+
+  const nothing = resolveViewer('gone', 'also-gone', ids);
+  eq('and with neither, there is nothing to show',
+    [nothing.known, nothing.watching, nothing.viewId], [false, false, null]);
 }
 
 console.log('\nsorting the board keeps blanks at the bottom');

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Player, PublicRoom } from '@/lib/types';
 import { countRoster, emptyCounts, ROSTER_SIZE, COMMISSIONER_IDLE_MS } from '@/lib/roster';
+import { resolveViewer } from '@/lib/viewer';
 import JoinScreen from '@/components/JoinScreen';
 import Lobby from '@/components/Lobby';
 import RosterPanel from '@/components/RosterPanel';
@@ -173,7 +174,11 @@ export default function Page() {
 
   // Whose team is on screen. A watcher mirrors somebody else's view, so every
   // panel keys off this rather than off the identity directly.
-  const viewId = identity?.id ?? watch;
+  const viewer = useMemo(
+    () => resolveViewer(identity?.id ?? null, watch, room?.drafters.map((d) => d.id) ?? []),
+    [identity, watch, room]
+  );
+  const viewId = viewer.viewId;
   const viewDrafter = useMemo(
     () => room?.drafters.find((d) => d.id === viewId) ?? null,
     [room, viewId]
@@ -306,11 +311,17 @@ export default function Page() {
   }
 
   function startWatching(drafterId: string) {
+    // A seat this room no longer has is worth forgetting here: it is what the
+    // browser would otherwise keep claiming to be, and every admin button
+    // reads from it.
+    const stale = !!identity && !viewer.known;
     try {
       localStorage.setItem(WATCH_KEY, drafterId);
+      if (stale) localStorage.removeItem(IDENTITY_KEY);
     } catch {
       // Private mode: watching still works for this tab, just not next time.
     }
+    if (stale) setIdentity(null);
     setWatch(drafterId);
     setError(null);
   }
@@ -473,10 +484,10 @@ export default function Page() {
   if (!ready) return <div className="wrap"><p className="note">Loading…</p></div>;
 
   // The room forgot us (reset with drafters cleared, or a stale browser).
-  const known = !!identity && !!room && room.drafters.some((d) => d.id === identity.id);
+  const known = viewer.known;
   // A watcher bypasses the join screen entirely - but falls back to it if the
   // drafter they were bound to is gone, rather than crashing on a missing id.
-  const watching = !identity && !!watch && !!room && room.drafters.some((d) => d.id === watch);
+  const watching = viewer.watching;
 
   if (!watching && (!identity || (room && !known))) {
     return (
