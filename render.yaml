@@ -1,0 +1,27 @@
+# Render Blueprint, free plan. Not Cloudflare Workers: ESPN's player pool is
+# ~7 MB of JSON and takes 15-30 ms of CPU to parse, over the free 10 ms limit.
+#
+# COST: never add a payment method to the Render workspace. Without one, going
+# over a free limit suspends the service; with one, extra bandwidth is billed.
+services:
+  - type: web
+    name: juan-pena-loser-league
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npx next start -p $PORT
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: DRAFT_STORE
+        value: redis
+      - key: ESPN_LEAGUE_ID
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

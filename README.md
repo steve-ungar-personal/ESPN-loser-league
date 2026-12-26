@@ -68,7 +68,7 @@ on an ESPN error the last good pool is served rather than breaking a live draft.
 
 Three steps - the env var alone is not enough:
 
-1. Change `ESPN_LEAGUE_ID` (Vercel: Settings -> Environment Variables -> Production).
+1. Change `ESPN_LEAGUE_ID` (Render: the service -> Environment).
 2. **Redeploy.** Running functions keep the old value until a new deployment.
 3. **Reset the draft room.** Picks store player ids from the old league's pool;
    against a different league those ids may not resolve, so picks render
@@ -167,28 +167,6 @@ Two subtleties it handles, both caught by tests:
 
 After `MAX_ATTEMPTS` it throws `ConcurrencyError` rather than spinning.
 
-## Push-to-deploy (without linking GitHub to Vercel)
-
-Vercel allows only ONE Vercel account per GitHub account, and connecting a
-second one silently unlinks the first - breaking its deployments. So this repo
-deploys through a GitHub Action instead: Vercel only ever sees a deploy token
-and never learns the GitHub account exists.
-
-`.github/workflows/deploy.yml` runs typecheck + both test suites, then deploys.
-A red build never ships.
-
-Add three repository secrets (Settings -> Secrets and variables -> Actions):
-
-| Secret | Where it comes from |
-|---|---|
-| `VERCEL_TOKEN` | vercel.com -> Account Settings -> Tokens -> Create |
-| `VERCEL_ORG_ID` | `.vercel/project.json` -> `orgId` |
-| `VERCEL_PROJECT_ID` | `.vercel/project.json` -> `projectId` |
-
-`.vercel/` is gitignored, so read those two ids locally rather than expecting
-them in the repo. After that, `git push` to `main` deploys to production, and
-the Actions tab has a manual "Run workflow" button.
-
 ## Getting the data out
 
 Once the draft finishes, three export links appear in the header. They also
@@ -216,24 +194,17 @@ read it - it resolves player ids to names and stats.
 
 ## Deploying (free)
 
-**Vercel Hobby limits are per-account, not per-project** - 100 GB transfer,
-1M invocations, 1M edge requests and 4 CPU-hours of Fluid Active CPU are
-shared by every project on the account. To keep this off another project's
-allowance entirely, deploy from a **separate Vercel account** (different
-email), which gets its own full quota.
+Hosted on Render's free plan, described by `render.yaml`. Pushes to `main`
+deploy once the GitHub checks (`.github/workflows/ci.yml`) pass.
 
-ESPN's API serves datacenter IPs fine (verified from a non-residential host),
-so unlike some sources this needs no residential egress.
+1. Sign up at render.com. **Do not add a payment method**: without one, going
+   over a free limit suspends the service instead of billing.
+2. New -> Blueprint -> pick this repo.
+3. Fill in `ESPN_LEAGUE_ID`, `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN`. Keep Upstash free the same way: no card there.
 
-1. Create the new Vercel account and a free Upstash Redis database.
-2. Push this repo to GitHub, import it into the new Vercel account.
-3. Set environment variables: `ESPN_LEAGUE_ID`,
-   `DRAFT_STORE=redis`, and the Upstash REST credentials. Both namings are
-   accepted - `UPSTASH_REDIS_REST_URL`/`_TOKEN` from an upstash.com signup, or
-   `KV_REST_API_URL`/`_TOKEN` from the Vercel Marketplace integration - so it
-   works whichever way Upstash was added.
-4. Deploy. Free `*.vercel.app` domain.
-
+The service sleeps after 15 idle minutes and takes about a minute to wake, so
+open the site a few minutes before a draft. Open tabs keep it awake.
 ### Measured cost
 
 CPU per request, measured against a real production build (`next build` +
@@ -249,7 +220,7 @@ Dev mode costs ~40 ms/request; ignore it, production is 6x cheaper.
 
 One full draft (10 drafters, 90 minutes, all tabs open the whole time):
 
-| | Usage | Free allowance | |
+| | Usage | Vercel Hobby allowance (previous host) | |
 |---|---|---|---|
 | Invocations | ~27,000 | 1,000,000 / mo | 2.7% |
 | Active CPU | ~0.05 CPU-hr | 4 CPU-hr / mo | **1.2%** |
@@ -280,9 +251,7 @@ draft (was 0 before the hidden heartbeat), and 0 in 14s on a completed draft.
 
 One consequence worth knowing: because a finished draft stops polling, if the
 commissioner hits Reset afterwards, other browsers will not notice until
-someone reloads. Cloudflare Workers is a viable
-alternative (100k req/day free, and `@opennextjs/cloudflare` supports Next
-16.3.3+) if you would rather not run two Vercel accounts.
+someone reloads.
 
 ## Layout
 

@@ -37,9 +37,9 @@ async function build(): Promise<DraftStore> {
   // FileStore writes to disk and locks in-process - neither works on a
   // serverless host. Fail with something actionable instead of a cryptic
   // EROFS on the first person who tries to join.
-  if (process.env.VERCEL || process.env.NETLIFY || process.env.CF_PAGES) {
+  if (process.env.VERCEL || process.env.NETLIFY || process.env.CF_PAGES || process.env.RENDER) {
     throw new Error(
-      'The file store cannot run on a serverless host. Set DRAFT_STORE=redis ' +
+      'The file store cannot run on this host: its disk is not kept. Set DRAFT_STORE=redis ' +
       'plus UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.'
     );
   }
