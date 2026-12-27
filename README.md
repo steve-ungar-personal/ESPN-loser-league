@@ -205,6 +205,10 @@ deploy once the GitHub checks (`.github/workflows/ci.yml`) pass.
 
 The service sleeps after 15 idle minutes and takes about a minute to wake, so
 open the site a few minutes before a draft. Open tabs keep it awake.
+
+Upstash deletes free databases after about 30 days without a request, so
+`.github/workflows/keep-alive.yml` reads the room on the 1st and 15th.
+
 ### Measured cost
 
 CPU per request, measured against a real production build (`next build` +
