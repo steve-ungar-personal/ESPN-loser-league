@@ -1,0 +1,42 @@
+name: Keep database alive
+
+# Upstash deletes free databases that go about 30 days without a request. This
+# loads the room twice a month, which makes the site read from the database.
+# No secrets needed: /api/state is public and nothing in the draft changes.
+on:
+  schedule:
+    - cron: '17 15 1,15 * *' # 1st and 15th, 15:17 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/keep-alive.yml]
+
+permissions:
+  actions: write # only for the re-enable step
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The site may be asleep and take a minute to wake, hence the retries.
+      # A failed run makes GitHub email the owner.
+      - name: Read the room from the database
+        run: |
+          for try in 1 2 3 4 5; do
+            if curl -fsS --max-time 120 https://espn-loser-league.onrender.com/api/state -o state.json \
+              && jq -e '.room.status' state.json; then
+              exit 0
+            fi
+            echo "Attempt $try failed"
+            sleep 30
+          done
+          exit 1
+
+      # GitHub turns off schedules in public repos after 60 days without
+      # activity. Re-enabling the workflow is meant to restart that clock.
+      - name: Keep this schedule enabled
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/keep-alive.yml/enable"
