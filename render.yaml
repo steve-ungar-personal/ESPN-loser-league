@@ -5,7 +5,7 @@
 # over a free limit suspends the service; with one, extra bandwidth is billed.
 services:
   - type: web
-    name: juan-pena-loser-league
+    name: espn-loser-league
     runtime: node
     plan: free
     region: oregon
